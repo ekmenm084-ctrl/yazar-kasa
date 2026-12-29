@@ -1,0 +1,94 @@
+const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const DATA_FILE = () => path.join(app.getPath('userData'), 'kasa-data.json');
+
+let mainWindow = null;
+
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    return JSON.parse(raw);
+  } catch (err) {
+    console.error('Veri okuma hatasi:', err);
+    return null;
+  }
+}
+
+function writeJsonAtomic(filePath, data) {
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const tmp = filePath + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf-8');
+  fs.renameSync(tmp, filePath);
+}
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 860,
+    minWidth: 1080,
+    minHeight: 680,
+    backgroundColor: '#b89160',
+    title: 'AHLA Kasa',
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+ipcMain.handle('data:load', () => {
+  return readJsonSafe(DATA_FILE());
+});
+
+ipcMain.handle('data:save', (_event, payload) => {
+  try {
+    writeJsonAtomic(DATA_FILE(), payload);
+    return { ok: true };
+  } catch (err) {
+    console.error('Veri kaydetme hatasi:', err);
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('window:toggleFullscreen', () => {
+  if (!mainWindow) return false;
+  const next = !mainWindow.isFullScreen();
+  mainWindow.setFullScreen(next);
+  return next;
+});
+
+ipcMain.handle('app:info', () => ({
+  version: app.getVersion(),
+  dataPath: DATA_FILE()
+}));
+
+app.whenReady().then(() => {
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

@@ -1,0 +1,846 @@
+/* ==========================================================================
+   AHLA Kasa - Main Application Controller (Step 1: Ana Sayfa / Kasa)
+   ========================================================================== */
+
+(function () {
+  const TOTAL_TABLES = 60;
+  const LOCAL_FALLBACK_KEY = 'ahla-kasa-desktop-v1';
+
+  const DEFAULT_STATE = {
+    theme: 'light',
+    nextTicketNo: 1,
+    activeTable: 1,
+    tables: {}, // { [tableNo]: { ticketNo, serviceType: 'Masada'|'Gel-Al', openedAt, items: [{ key, id, name, variant, price, qty, note }] } }
+    sales: [],
+    days: []
+  };
+
+  let state = structuredClone(DEFAULT_STATE);
+  let activeNav = 'pos'; // pos | tables | menu | eod | settings
+  let activeCategory = 'all';
+  let searchQuery = '';
+  let editingNoteKey = null;
+  let payConfirmMethod = null;
+  let clearConfirm = false;
+  let toastTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  // =========================================================================
+  // SVG ICONS
+  // =========================================================================
+  const ICONS = {
+    pos: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 20h8"/><path d="M12 18v2"/></svg>`,
+    tables: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+    menu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v7a3 3 0 0 0 6 0V3"/><path d="M7 3v18"/><path d="M16 3v18"/><path d="M16 3a4 4 0 0 1 4 4v4a2 2 0 0 1-2 2h-2"/></svg>`,
+    eod: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l3-2 3 2 3-2 3 2 4-2V2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>`,
+    settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+    sun: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+    moon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`
+  };
+
+  const CAT_ICONS = {
+    grid: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+    sparkle: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>`,
+    waffle: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M8 5v14M16 5v14M5 8h14M5 16h14"/></svg>`,
+    cake: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 14h16v6H4z"/><path d="M6 14c0-3 2-5 6-5s6 2 6 5"/><path d="M12 5v4"/></svg>`,
+    coffee: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>`,
+    mug: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 8h1a3 3 0 0 1 0 6h-1"/><path d="M4 8h14v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8z"/></svg>`,
+    iced: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 7h10l-1.5 14h-7L7 7z"/><path d="M12 7l2-5"/></svg>`,
+    shake: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 10h8l-1.5 11h-5L8 10z"/><path d="M7 10a5 5 0 0 1 10 0"/><path d="M12 5l2-3"/></svg>`,
+    frozen: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1"/></svg>`,
+    drink: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 4h12l-2 16H8L6 4z"/><path d="M7 9h10"/></svg>`,
+    icecream: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 11a5 5 0 0 1 10 0"/><path d="M7 11l5 11 5-11"/></svg>`,
+    sandwich: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 11l9-6 9 6"/><path d="M4 11h16v3H4z"/><path d="M4 17h16v3H4z"/></svg>`,
+    plus: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`
+  };
+
+  // =========================================================================
+  // HELPERS
+  // =========================================================================
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatTL(num) {
+    return Number(num || 0).toLocaleString('tr-TR') + ' ₺';
+  }
+
+  function normalizeTR(str) {
+    return String(str || '')
+      .toLocaleLowerCase('tr-TR')
+      .replace(/ç/g, 'c')
+      .replace(/ğ/g, 'g')
+      .replace(/ı/g, 'i')
+      .replace(/ö/g, 'o')
+      .replace(/ş/g, 's')
+      .replace(/ü/g, 'u')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function getActiveTicket() {
+    return state.tables[state.activeTable] || null;
+  }
+
+  function ensureActiveTicket() {
+    if (!state.tables[state.activeTable]) {
+      state.tables[state.activeTable] = {
+        ticketNo: state.nextTicketNo++,
+        serviceType: 'Masada',
+        openedAt: new Date().toISOString(),
+        items: []
+      };
+    }
+    return state.tables[state.activeTable];
+  }
+
+  function ticketSum(ticket) {
+    if (!ticket || !ticket.items) return 0;
+    return ticket.items.reduce((acc, item) => acc + item.price * item.qty, 0);
+  }
+
+  function ticketItemCount(ticket) {
+    if (!ticket || !ticket.items) return 0;
+    return ticket.items.reduce((acc, item) => acc + item.qty, 0);
+  }
+
+  function openTablesCount() {
+    return Object.values(state.tables).filter((t) => t && t.items && t.items.length > 0).length;
+  }
+
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+  }
+
+  // =========================================================================
+  // PERSISTENCE (Local JSON via Electron IPC, with localStorage fallback)
+  // =========================================================================
+  async function loadState() {
+    try {
+      let loaded = null;
+      if (window.kasaAPI && window.kasaAPI.loadState) {
+        loaded = await window.kasaAPI.loadState();
+      } else {
+        const raw = localStorage.getItem(LOCAL_FALLBACK_KEY);
+        if (raw) loaded = JSON.parse(raw);
+      }
+      if (loaded && typeof loaded === 'object') {
+        state = { ...structuredClone(DEFAULT_STATE), ...loaded };
+      }
+    } catch (err) {
+      console.error('Durum yüklenemedi:', err);
+    }
+  }
+
+  async function persistState() {
+    try {
+      if (window.kasaAPI && window.kasaAPI.saveState) {
+        await window.kasaAPI.saveState(state);
+      } else {
+        localStorage.setItem(LOCAL_FALLBACK_KEY, JSON.stringify(state));
+      }
+    } catch (err) {
+      console.error('Durum kaydedilemedi:', err);
+    }
+  }
+
+  // =========================================================================
+  // THEME & CLOCK
+  // =========================================================================
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', state.theme || 'light');
+    const isDark = state.theme === 'dark';
+    $('themeIcon').innerHTML = isDark ? ICONS.sun : ICONS.moon;
+    $('themeLabel').textContent = isDark ? 'Açık' : 'Koyu';
+  }
+
+  function updateClock() {
+    const now = new Date();
+    const formatted = now.toLocaleString('tr-TR', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    $('clockDisplay').textContent = formatted;
+
+    const ticket = getActiveTicket();
+    if (ticket && ticket.openedAt) {
+      $('ticketTime').textContent = new Date(ticket.openedAt).toLocaleString('tr-TR', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } else {
+      $('ticketTime').textContent = formatted;
+    }
+  }
+
+  // =========================================================================
+  // RENDERING
+  // =========================================================================
+  function renderNavRail() {
+    const openCount = openTablesCount();
+    const navItems = [
+      { id: 'pos', label: 'Kasa', icon: ICONS.pos },
+      { id: 'tables', label: 'Masalar', icon: ICONS.tables, badge: openCount || null },
+      { id: 'menu', label: 'Menü', icon: ICONS.menu },
+      { id: 'eod', label: 'Gün Sonu', icon: ICONS.eod },
+      { id: 'settings', label: 'Ayarlar', icon: ICONS.settings }
+    ];
+
+    $('navRail').innerHTML = navItems
+      .map(
+        (item) => `
+        <button type="button" class="nav-rail-btn ${activeNav === item.id ? 'active' : ''}" data-nav="${item.id}">
+          ${item.icon}
+          <span>${item.label}</span>
+          ${item.badge ? `<span class="nav-badge">${item.badge}</span>` : ''}
+        </button>`
+      )
+      .join('');
+  }
+
+  function countForCategory(catId) {
+    if (catId === 'all') return window.DEFAULT_MENU_ITEMS.length;
+    return window.DEFAULT_MENU_ITEMS.filter((item) => item.categories.includes(catId)).length;
+  }
+
+  function renderCategories() {
+    $('catTotalBadge').textContent = window.DEFAULT_MENU_ITEMS.length;
+    $('categoriesList').innerHTML = window.MENU_CATEGORIES.map((cat) => {
+      const count = countForCategory(cat.id);
+      const isActive = activeCategory === cat.id;
+      return `
+        <button type="button" class="cat-pill ${isActive ? 'active' : ''}" data-cat="${cat.id}">
+          <span class="cat-icon-circle">${CAT_ICONS[cat.icon] || CAT_ICONS.grid}</span>
+          <span class="cat-name">${esc(cat.name)}</span>
+          <span class="cat-count">${count}</span>
+        </button>`;
+    }).join('');
+  }
+
+  function getFilteredItems() {
+    const q = normalizeTR(searchQuery.trim());
+    return window.DEFAULT_MENU_ITEMS.filter((item) => {
+      const matchCat = activeCategory === 'all' || item.categories.includes(activeCategory);
+      if (!matchCat) return false;
+      if (!q) return true;
+      return (
+        normalizeTR(item.name).includes(q) ||
+        normalizeTR(item.desc).includes(q)
+      );
+    });
+  }
+
+  function getItemQtyInActiveTicket(itemId) {
+    const ticket = getActiveTicket();
+    if (!ticket || !ticket.items) return 0;
+    return ticket.items
+      .filter((x) => x.id === itemId)
+      .reduce((acc, x) => acc + x.qty, 0);
+  }
+
+  function renderCatalog() {
+    const items = getFilteredItems();
+    const catObj = window.MENU_CATEGORIES.find((c) => c.id === activeCategory);
+    $('activeCategoryTitle').textContent = searchQuery.trim()
+      ? `"${searchQuery.trim()}" için sonuçlar`
+      : catObj
+      ? catObj.name
+      : 'Tüm Kategoriler';
+    $('catalogCount').textContent = `${items.length} ürün`;
+
+    if (!items.length) {
+      $('productsGrid').innerHTML = `
+        <div class="empty-catalog">
+          <strong>Eşleşen ürün bulunamadı</strong>
+          <span>Arama kelimesini değiştirin veya başka bir kategori seçin.</span>
+        </div>`;
+      return;
+    }
+
+    $('productsGrid').innerHTML = items
+      .map((item) => {
+        const qty = getItemQtyInActiveTicket(item.id);
+        const priceLabel = item.priceRange || formatTL(item.price);
+        return `
+          <article class="product-card ${qty > 0 ? 'in-cart' : ''}" data-add-id="${item.id}">
+            <div class="product-thumb-wrap">
+              <img class="product-thumb" src="${item.img}" alt="${esc(item.name)}" loading="lazy">
+              ${qty > 0 ? `<span class="product-qty-badge">${qty}</span>` : ''}
+            </div>
+            <div class="product-body">
+              <h3 class="product-name">${esc(item.name)}</h3>
+              <p class="product-desc">${esc(item.desc)}</p>
+              <div class="product-foot">
+                <span class="product-price">${priceLabel}</span>
+                <button type="button" class="product-view-btn" data-detail-id="${item.id}">
+                  ${item.variants ? 'Seç' : 'Detay'}
+                </button>
+              </div>
+            </div>
+          </article>`;
+      })
+      .join('');
+  }
+
+  function renderTicket() {
+    const ticket = getActiveTicket();
+    const items = ticket ? ticket.items : [];
+    const hasItems = items.length > 0;
+    const total = ticketSum(ticket);
+    const totalCount = ticketItemCount(ticket);
+
+    $('chipTableText').textContent = `Masa ${state.activeTable}`;
+    $('chipServiceText').textContent = ticket ? ticket.serviceType : 'Masada';
+
+    const statusBadge = $('ticketStatusBadge');
+    statusBadge.textContent = hasItems ? 'AÇIK' : 'BOŞ';
+    statusBadge.classList.toggle('open', hasItems);
+
+    $('ticketNumber').textContent = ticket
+      ? `Adisyon #${ticket.ticketNo}`
+      : `Adisyon #${state.nextTicketNo}`;
+
+    const clearBtn = $('chipClearBtn');
+    clearBtn.classList.toggle('hidden', !hasItems);
+    clearBtn.textContent = clearConfirm ? 'Emin misin?' : 'Temizle';
+
+    $('ticketItemCount').textContent = `(${totalCount} ürün)`;
+    $('subtotalValue').textContent = formatTL(total);
+    $('totalValue').textContent = formatTL(total);
+    $('checkoutBtn').disabled = !hasItems;
+
+    if (!hasItems) {
+      $('ticketItems').innerHTML = `
+        <div class="ticket-empty">
+          <div class="ticket-empty-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M17 8h1a4 4 0 0 1 0 8h-1"/>
+              <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/>
+            </svg>
+          </div>
+          <p>Masa ${state.activeTable} için adisyon boş</p>
+          <small>Sipariş eklemek için ortadan ürün kartlarına dokunun.</small>
+        </div>`;
+      return;
+    }
+
+    $('ticketItems').innerHTML = items
+      .map((item) => {
+        const displayName = item.variant ? `${item.name} (${item.variant})` : item.name;
+        const isEditingNote = editingNoteKey === item.key;
+        const noteHtml = isEditingNote
+          ? `<input type="text" class="item-note-input" data-note-input="${esc(item.key)}" value="${esc(item.note || '')}" placeholder="Örn: az şekerli, buzsuz, ekstra sos... (Enter)">`
+          : `<button type="button" class="item-note-trigger ${item.note ? 'has-note' : ''}" data-note-open="${esc(item.key)}">
+               ${item.note ? `Not: ${esc(item.note)}` : 'Ürün notu ekle'}
+             </button>`;
+
+        return `
+          <div class="ticket-item-card">
+            <div class="ticket-item-top">
+              <div class="ticket-item-info">
+                <div class="ticket-item-name">${esc(displayName)}</div>
+                <div class="ticket-item-prices">
+                  ${formatTL(item.price)} &bull; <span class="line-total">${formatTL(item.price * item.qty)}</span>
+                </div>
+              </div>
+              <div class="qty-stepper">
+                <button type="button" class="qty-btn" data-qty-minus="${esc(item.key)}" aria-label="Azalt">−</button>
+                <span class="qty-val">${item.qty}</span>
+                <button type="button" class="qty-btn" data-qty-plus="${esc(item.key)}" aria-label="Artır">+</button>
+              </div>
+            </div>
+            ${noteHtml}
+          </div>`;
+      })
+      .join('');
+
+    if (editingNoteKey) {
+      const inp = document.querySelector(`[data-note-input="${CSS.escape(editingNoteKey)}"]`);
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    }
+  }
+
+  function renderStageVisibility() {
+    const isPos = activeNav === 'pos';
+    $('mainStage').classList.toggle('hidden', !isPos);
+    $('comingStage').classList.toggle('hidden', isPos);
+
+    if (!isPos) {
+      const titles = {
+        tables: ['Masalar Ekranı', 'Masa planı, salon/bahçe bölmeleri ve detaylı masa yönetimi sıradaki adımda eklenecek. Şu an sağ paneldeki "Masa Seç" butonundan 60 masa arasında geçiş yapabilirsin.'],
+        menu: ['Menü Yönetimi', 'Yeni ürün ekleme, fiyat güncelleme ve kategori düzenleme ekranı sıradaki adımlarda eklenecek.'],
+        eod: ['Gün Sonu Raporu', 'Nakit/Kart dağılımı, satılan ürün özetleri ve gün kapatma arşivi sıradaki adımlarda eklenecek.'],
+        settings: ['Uygulama Ayarları', 'Masa sayısı, yedekleme ve kasa tercihleri sıradaki adımlarda eklenecek.']
+      };
+      const [title, desc] = titles[activeNav] || ['Yakında', ''];
+      $('comingStage').innerHTML = `
+        <div class="coming-card">
+          <h2>${title}</h2>
+          <p>${desc}</p>
+          <button type="button" class="primary-action-btn" id="backToPosBtn">Kasaya Dön</button>
+        </div>`;
+    }
+  }
+
+  function renderAll() {
+    renderNavRail();
+    renderStageVisibility();
+    if (activeNav === 'pos') {
+      renderCategories();
+      renderCatalog();
+      renderTicket();
+    }
+    updateClock();
+  }
+
+  // =========================================================================
+  // TICKET ACTIONS
+  // =========================================================================
+  function addProductToTicket(item, variantObj = null, note = '') {
+    clearConfirm = false;
+    const ticket = ensureActiveTicket();
+    const price = variantObj ? variantObj.price : item.price;
+    const variant = variantObj ? variantObj.label : '';
+    const key = `${item.id}::${variant}`;
+
+    const existing = ticket.items.find((x) => x.key === key);
+    if (existing) {
+      existing.qty += 1;
+      if (note) existing.note = note;
+    } else {
+      ticket.items.push({
+        key,
+        id: item.id,
+        name: item.name,
+        variant,
+        price,
+        qty: 1,
+        note
+      });
+    }
+
+    persistState();
+    renderNavRail();
+    renderCatalog();
+    renderTicket();
+  }
+
+  function changeItemQty(key, delta) {
+    clearConfirm = false;
+    const ticket = getActiveTicket();
+    if (!ticket) return;
+    const idx = ticket.items.findIndex((x) => x.key === key);
+    if (idx === -1) return;
+
+    ticket.items[idx].qty += delta;
+    if (ticket.items[idx].qty <= 0) {
+      ticket.items.splice(idx, 1);
+      if (editingNoteKey === key) editingNoteKey = null;
+    }
+
+    if (ticket.items.length === 0) {
+      delete state.tables[state.activeTable];
+    }
+
+    persistState();
+    renderNavRail();
+    renderCatalog();
+    renderTicket();
+  }
+
+  function saveItemNote(key, value) {
+    const ticket = getActiveTicket();
+    if (ticket) {
+      const target = ticket.items.find((x) => x.key === key);
+      if (target) target.note = value.trim();
+      persistState();
+    }
+    editingNoteKey = null;
+    renderTicket();
+  }
+
+  function toggleServiceType() {
+    const ticket = ensureActiveTicket();
+    ticket.serviceType = ticket.serviceType === 'Masada' ? 'Gel-Al' : 'Masada';
+    persistState();
+    renderTicket();
+  }
+
+  function clearActiveTicket() {
+    if (!clearConfirm) {
+      clearConfirm = true;
+      renderTicket();
+      return;
+    }
+    clearConfirm = false;
+    editingNoteKey = null;
+    delete state.tables[state.activeTable];
+    persistState();
+    renderNavRail();
+    renderCatalog();
+    renderTicket();
+    showToast(`Masa ${state.activeTable} adisyonu temizlendi.`);
+  }
+
+  // =========================================================================
+  // MODALS
+  // =========================================================================
+  function openModal(html, wide = false) {
+    const content = $('modalContent');
+    content.className = 'modal-card' + (wide ? ' wide' : '');
+    content.innerHTML = html;
+    $('modalBackdrop').classList.remove('hidden');
+  }
+
+  function closeModal() {
+    payConfirmMethod = null;
+    $('modalBackdrop').classList.add('hidden');
+    $('modalContent').innerHTML = '';
+  }
+
+  function openVariantOrDetailModal(item) {
+    if (item.variants && item.variants.length) {
+      openModal(`
+        <div class="modal-head">
+          <h3>${esc(item.name)} — Seçenek</h3>
+          <button type="button" class="modal-close" data-close-modal>×</button>
+        </div>
+        <img class="detail-img" src="${item.img}" alt="${esc(item.name)}">
+        <p class="detail-desc">${esc(item.desc)}</p>
+        <span class="detail-kcal">${esc(item.kcal || '')}</span>
+        <div class="variant-list">
+          ${item.variants
+            .map(
+              (v, idx) => `
+              <button type="button" class="variant-btn" data-pick-variant="${item.id}" data-variant-idx="${idx}">
+                <span>${esc(v.label)}</span>
+                <span>${formatTL(v.price)}</span>
+              </button>`
+            )
+            .join('')}
+        </div>
+      `);
+      return;
+    }
+
+    openModal(`
+      <div class="modal-head">
+        <h3>${esc(item.name)}</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <img class="detail-img" src="${item.img}" alt="${esc(item.name)}">
+      <p class="detail-desc">${esc(item.desc)}</p>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <span class="detail-kcal" style="margin:0;">${esc(item.kcal || '')}</span>
+        <strong style="font-size:22px;color:var(--accent);">${formatTL(item.price)}</strong>
+      </div>
+      <input type="text" id="detailNoteInput" class="item-note-input" placeholder="Opsiyonel ürün notu (ör. az şekerli, buzsuz...)">
+      <button type="button" class="primary-action-btn" data-detail-add="${item.id}">
+        Adisyona Ekle — ${formatTL(item.price)}
+      </button>
+    `);
+  }
+
+  function openTablePickerModal() {
+    let tiles = '';
+    for (let i = 1; i <= TOTAL_TABLES; i++) {
+      const t = state.tables[i];
+      const occupied = t && t.items && t.items.length > 0;
+      const selected = state.activeTable === i;
+      tiles += `
+        <button type="button" class="table-tile ${occupied ? 'occupied' : ''} ${selected ? 'selected' : ''}" data-select-table="${i}">
+          <span>${i}</span>
+          ${occupied ? `<small>${formatTL(ticketSum(t))}</small>` : `<small>Boş</small>`}
+        </button>`;
+    }
+
+    openModal(
+      `
+      <div class="modal-head">
+        <h3>Masa Seç (${openTablesCount()} açık masa)</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <div class="table-picker-grid">${tiles}</div>
+      `,
+      true
+    );
+  }
+
+  function openCheckoutModal() {
+    const ticket = getActiveTicket();
+    if (!ticket || !ticket.items.length) return;
+    const total = ticketSum(ticket);
+
+    openModal(`
+      <div class="modal-head">
+        <h3>Ödeme Al — Masa ${state.activeTable}</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <div class="pay-summary">
+        <div>
+          <div style="font-weight:700;">Adisyon #${ticket.ticketNo} • ${ticket.serviceType}</div>
+          <div style="font-size:13px;color:var(--ink-muted);">${ticketItemCount(ticket)} ürün</div>
+        </div>
+        <strong>${formatTL(total)}</strong>
+      </div>
+      <div class="pay-methods">
+        <button type="button" class="pay-method-btn ${payConfirmMethod === 'Nakit' ? 'confirming' : ''}" data-pay-method="Nakit">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>
+          <span>${payConfirmMethod === 'Nakit' ? 'Onaylamak için tekrar dokun' : 'Nakit Ödendi'}</span>
+        </button>
+        <button type="button" class="pay-method-btn ${payConfirmMethod === 'Kart' ? 'confirming' : ''}" data-pay-method="Kart">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span>${payConfirmMethod === 'Kart' ? 'Onaylamak için tekrar dokun' : 'Kartla Ödendi'}</span>
+        </button>
+      </div>
+    `);
+  }
+
+  function completePayment(method) {
+    const ticket = getActiveTicket();
+    if (!ticket || !ticket.items.length) return;
+
+    if (payConfirmMethod !== method) {
+      payConfirmMethod = method;
+      openCheckoutModal();
+      return;
+    }
+
+    const total = ticketSum(ticket);
+    state.sales.push({
+      ticketNo: ticket.ticketNo,
+      table: state.activeTable,
+      serviceType: ticket.serviceType,
+      pay: method,
+      total,
+      items: ticket.items,
+      closedAt: new Date().toISOString()
+    });
+
+    const paidTable = state.activeTable;
+    delete state.tables[paidTable];
+    payConfirmMethod = null;
+    editingNoteKey = null;
+
+    persistState();
+    closeModal();
+    renderAll();
+    showToast(`Masa ${paidTable} kapatıldı (${method} • ${formatTL(total)})`);
+  }
+
+  // =========================================================================
+  // EVENTS
+  // =========================================================================
+  function bindEvents() {
+    // Theme toggle
+    $('themeToggleBtn').addEventListener('click', () => {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      applyTheme();
+      persistState();
+    });
+
+    // Fullscreen toggle
+    $('fullscreenBtn').addEventListener('click', () => {
+      if (window.kasaAPI && window.kasaAPI.toggleFullscreen) {
+        window.kasaAPI.toggleFullscreen();
+      } else if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.();
+      } else {
+        document.exitFullscreen?.();
+      }
+    });
+
+    // Search input
+    const searchInput = $('searchInput');
+    const clearBtn = $('searchClearBtn');
+    searchInput.addEventListener('input', (e) => {
+      searchQuery = e.target.value;
+      clearBtn.classList.toggle('hidden', !searchQuery);
+      renderCatalog();
+    });
+    clearBtn.addEventListener('click', () => {
+      searchQuery = '';
+      searchInput.value = '';
+      clearBtn.classList.add('hidden');
+      renderCatalog();
+      searchInput.focus();
+    });
+
+    // Ticket header buttons
+    $('openTablePickerBtn').addEventListener('click', openTablePickerModal);
+    $('chipTableBtn').addEventListener('click', openTablePickerModal);
+    $('chipServiceBtn').addEventListener('click', toggleServiceType);
+    $('chipClearBtn').addEventListener('click', clearActiveTicket);
+    $('checkoutBtn').addEventListener('click', () => {
+      payConfirmMethod = null;
+      openCheckoutModal();
+    });
+
+    // Global delegated clicks
+    document.addEventListener('click', (e) => {
+      // Close modal on backdrop or X click
+      if (e.target.id === 'modalBackdrop' || e.target.closest('[data-close-modal]')) {
+        closeModal();
+        return;
+      }
+
+      // Back to POS from placeholder stage
+      if (e.target.id === 'backToPosBtn') {
+        activeNav = 'pos';
+        renderAll();
+        return;
+      }
+
+      // Nav rail
+      const navBtn = e.target.closest('[data-nav]');
+      if (navBtn) {
+        activeNav = navBtn.dataset.nav;
+        renderAll();
+        return;
+      }
+
+      // Category selection
+      const catBtn = e.target.closest('[data-cat]');
+      if (catBtn) {
+        activeCategory = catBtn.dataset.cat;
+        renderCategories();
+        renderCatalog();
+        $('productsGrid').scrollTop = 0;
+        return;
+      }
+
+      // Product detail / variant button (must check before card click)
+      const detailBtn = e.target.closest('[data-detail-id]');
+      if (detailBtn) {
+        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === detailBtn.dataset.detailId);
+        if (item) openVariantOrDetailModal(item);
+        return;
+      }
+
+      // Product card click -> instant add (or variant modal if variants exist)
+      const card = e.target.closest('[data-add-id]');
+      if (card) {
+        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === card.dataset.addId);
+        if (!item) return;
+        if (item.variants && item.variants.length) {
+          openVariantOrDetailModal(item);
+        } else {
+          addProductToTicket(item);
+        }
+        return;
+      }
+
+      // Variant pick inside modal
+      const variantBtn = e.target.closest('[data-pick-variant]');
+      if (variantBtn) {
+        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === variantBtn.dataset.pickVariant);
+        const idx = Number(variantBtn.dataset.variantIdx);
+        if (item && item.variants && item.variants[idx]) {
+          addProductToTicket(item, item.variants[idx]);
+          closeModal();
+        }
+        return;
+      }
+
+      // Add from detail modal
+      const detailAddBtn = e.target.closest('[data-detail-add]');
+      if (detailAddBtn) {
+        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === detailAddBtn.dataset.detailAdd);
+        const noteEl = $('detailNoteInput');
+        if (item) {
+          addProductToTicket(item, null, noteEl ? noteEl.value.trim() : '');
+          closeModal();
+        }
+        return;
+      }
+
+      // Select table from table picker modal
+      const tableTile = e.target.closest('[data-select-table]');
+      if (tableTile) {
+        state.activeTable = Number(tableTile.dataset.selectTable);
+        clearConfirm = false;
+        editingNoteKey = null;
+        persistState();
+        closeModal();
+        renderAll();
+        return;
+      }
+
+      // Payment method click
+      const payBtn = e.target.closest('[data-pay-method]');
+      if (payBtn) {
+        completePayment(payBtn.dataset.payMethod);
+        return;
+      }
+
+      // Ticket qty +/-
+      const minusBtn = e.target.closest('[data-qty-minus]');
+      if (minusBtn) {
+        changeItemQty(minusBtn.dataset.qtyMinus, -1);
+        return;
+      }
+      const plusBtn = e.target.closest('[data-qty-plus]');
+      if (plusBtn) {
+        changeItemQty(plusBtn.dataset.qtyPlus, 1);
+        return;
+      }
+
+      // Open inline note editor
+      const noteOpen = e.target.closest('[data-note-open]');
+      if (noteOpen) {
+        editingNoteKey = noteOpen.dataset.noteOpen;
+        renderTicket();
+        return;
+      }
+    });
+
+    // Inline note input save on Enter / Blur / Escape
+    document.addEventListener('keydown', (e) => {
+      if (e.target.matches('[data-note-input]')) {
+        if (e.key === 'Enter') {
+          saveItemNote(e.target.dataset.noteInput, e.target.value);
+        } else if (e.key === 'Escape') {
+          editingNoteKey = null;
+          renderTicket();
+        }
+      } else if (e.key === 'Escape' && !$('modalBackdrop').classList.contains('hidden')) {
+        closeModal();
+      }
+    });
+
+    document.addEventListener('focusout', (e) => {
+      if (e.target.matches('[data-note-input]')) {
+        saveItemNote(e.target.dataset.noteInput, e.target.value);
+      }
+    });
+  }
+
+  // =========================================================================
+  // BOOTSTRAP
+  // =========================================================================
+  async function init() {
+    await loadState();
+    applyTheme();
+    bindEvents();
+    renderAll();
+    setInterval(updateClock, 15000);
+  }
+
+  init();
+})();
