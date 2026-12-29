@@ -31,6 +31,12 @@
   let menuDeleteConfirmId = null;
   let catDeleteConfirmId = null;
   let newCatIcon = 'sparkle';
+  let eodTab = 'sales'; // sales | items | categories
+  let eodPayFilter = 'all'; // all | Nakit | Kart
+  let eodCloseNote = '';
+  let eodCloseConfirm = false;
+  let eodVoidConfirmIdx = null;
+  let eodDayDeleteConfirmIdx = null;
   let editingNoteKey = null;
   let payConfirmMethod = null;
   let clearConfirm = false;
@@ -993,14 +999,460 @@
     `);
   }
 
+  // =========================================================================
+  // GÜN SONU RAPORU HESAPLAMA VE RENDERING
+  // =========================================================================
+  function computeSalesStats(salesList) {
+    const list = Array.isArray(salesList) ? salesList : [];
+    let cash = 0;
+    let card = 0;
+    const itemMap = new Map();
+    const catMap = new Map();
+    const menuLookup = new Map(getMenuItems().map((m) => [m.id, m]));
+
+    list.forEach((sale) => {
+      const sTotal = Number(sale.total) || (sale.items || []).reduce((a, i) => a + i.price * i.qty, 0);
+      if (sale.pay === 'Nakit') cash += sTotal;
+      else card += sTotal;
+
+      (sale.items || []).forEach((it) => {
+        const label = it.variant ? `${it.name} (${it.variant})` : it.name;
+        const lineTotal = it.price * it.qty;
+        const prev = itemMap.get(label) || { name: label, qty: 0, total: 0 };
+        prev.qty += it.qty;
+        prev.total += lineTotal;
+        itemMap.set(label, prev);
+
+        const menuItem = menuLookup.get(it.id);
+        const primaryCatId = menuItem && menuItem.categories && menuItem.categories[0] ? menuItem.categories[0] : 'diger';
+        const catName = primaryCatId === 'diger' ? 'Diğer' : getCategoryName(primaryCatId);
+        const cPrev = catMap.get(catName) || { name: catName, qty: 0, total: 0 };
+        cPrev.qty += it.qty;
+        cPrev.total += lineTotal;
+        catMap.set(catName, cPrev);
+      });
+    });
+
+    const total = cash + card;
+    const count = list.length;
+    const avg = count ? Math.round(total / count) : 0;
+    const itemRows = [...itemMap.values()].sort((a, b) => b.total - a.total || b.qty - a.qty);
+    const catRows = [...catMap.values()].sort((a, b) => b.total - a.total || b.qty - a.qty);
+
+    return { cash, card, total, count, avg, itemRows, catRows };
+  }
+
+  function buildCsvReport(titleLabel, salesList, note = '') {
+    const stats = computeSalesStats(salesList);
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['AHLA Kasa - Gün Sonu Raporu', titleLabel],
+      ['Toplam Ciro (TL)', stats.total],
+      ['Nakit (TL)', stats.cash],
+      ['Kart (TL)', stats.card],
+      ['Kapanan Adisyon', stats.count],
+      ...(note ? [['Gün Sonu Notu', note]] : []),
+      [],
+      ['--- ADİSYONLAR ---'],
+      ['Adisyon No', 'Saat', 'Masa', 'Servis', 'Ödeme', 'Ürünler', 'Tutar (TL)']
+    ];
+
+    (salesList || []).forEach((s) => {
+      const timeStr = s.closedAt
+        ? new Date(s.closedAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+        : '';
+      const itemsStr = (s.items || [])
+        .map((i) => `${i.qty}x ${i.variant ? `${i.name} (${i.variant})` : i.name}`)
+        .join(', ');
+      rows.push([`#${s.ticketNo || ''}`, timeStr, `Masa ${s.table}`, s.serviceType || 'Masada', s.pay, itemsStr, s.total]);
+    });
+
+    rows.push([], ['--- SATILAN ÜRÜNLER ---'], ['Ürün', 'Adet', 'Toplam Tutar (TL)']);
+    stats.itemRows.forEach((r) => rows.push([r.name, r.qty, r.total]));
+
+    return rows.map((r) => r.map(q).join(';')).join('\r\n');
+  }
+
+  async function exportReportCsv(titleLabel, salesList, note = '', fileSlug = 'gun-sonu') {
+    const csv = buildCsvReport(titleLabel, salesList, note);
+    const todaySlug = new Date().toISOString().slice(0, 10);
+    const defaultName = `${fileSlug}-${todaySlug}.csv`;
+
+    if (window.kasaAPI && window.kasaAPI.saveCsv) {
+      const res = await window.kasaAPI.saveCsv({ defaultName, content: csv });
+      if (res && !res.canceled) {
+        showToast('Excel (CSV) raporu kaydedildi.');
+      }
+    } else {
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = defaultName;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('CSV raporu indirildi.');
+    }
+  }
+
+  function renderEodStage() {
+    const stats = computeSalesStats(state.sales);
+    const cashPct = stats.total ? Math.round((stats.cash / stats.total) * 100) : 0;
+    const cardPct = stats.total ? 100 - cashPct : 0;
+
+    const openNums = Object.keys(state.tables).filter((k) => state.tables[k]?.items?.length > 0);
+    const openTotal = totalOpenAmount();
+
+    const openAlertHtml = openNums.length
+      ? `<div class="open-tables-alert">
+           <div>
+             <strong>Açık Masalar (${openNums.length}):</strong> Masa ${openNums.join(', ')} &bull; Toplam <b>${formatTL(openTotal)}</b> (gün sonuna henüz dahil değil)
+           </div>
+           <button type="button" class="mini-pill-btn" data-nav="tables">Masalara Git</button>
+         </div>`
+      : '';
+
+    // Build main tab list content
+    let bodyHtml = '';
+    if (eodTab === 'sales') {
+      const indexedSales = (state.sales || [])
+        .map((s, idx) => ({ s, idx }))
+        .filter(({ s }) => eodPayFilter === 'all' || s.pay === eodPayFilter)
+        .reverse();
+
+      bodyHtml = indexedSales.length
+        ? indexedSales
+            .map(({ s, idx }) => {
+              const timeStr = s.closedAt
+                ? new Date(s.closedAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+                : '';
+              const summary = (s.items || [])
+                .map((i) => `${i.qty}× ${i.variant ? `${i.name} (${i.variant})` : i.name}`)
+                .join(', ');
+              const confirming = eodVoidConfirmIdx === idx;
+              return `
+                <div class="sale-row" data-sale-detail="${idx}">
+                  <span class="sale-pay-badge ${s.pay === 'Nakit' ? 'cash' : 'card'}">${esc(s.pay)}</span>
+                  <div class="sale-row-info">
+                    <div class="sale-row-title">
+                      <span>Masa ${s.table}</span>
+                      <span class="menu-row-cat-tag">Adisyon #${s.ticketNo || idx + 1}</span>
+                      <span class="menu-row-cat-tag">${esc(s.serviceType || 'Masada')}</span>
+                      <span style="font-size:12px;color:var(--ink-muted);font-weight:600;">${timeStr}</span>
+                    </div>
+                    <div class="sale-row-items">${esc(summary)}</div>
+                  </div>
+                  <div class="sale-row-right">
+                    <span class="sale-row-total">${formatTL(s.total)}</span>
+                    <button type="button" class="row-delete-btn ${confirming ? 'confirming' : ''}" data-sale-void="${idx}">
+                      ${confirming ? 'Emin misin?' : 'İptal'}
+                    </button>
+                  </div>
+                </div>`;
+            })
+            .join('')
+        : `<div class="empty-catalog">
+             <strong>${eodPayFilter === 'all' ? 'Bugün henüz kapanan adisyon yok' : `${eodPayFilter} ile kapanan adisyon yok`}</strong>
+             <span>Masalardan ödeme alındığında adisyonlar anında burada listelenir.</span>
+           </div>`;
+    } else if (eodTab === 'items') {
+      const maxVal = stats.itemRows.length ? stats.itemRows[0].total : 1;
+      bodyHtml = stats.itemRows.length
+        ? stats.itemRows
+            .map((r) => {
+              const pct = Math.max(4, Math.round((r.total / maxVal) * 100));
+              return `
+                <div class="rank-row">
+                  <div class="rank-row-top">
+                    <span class="rank-row-name">${esc(r.name)}</span>
+                    <div class="rank-row-stats">
+                      <span class="rank-row-qty">${r.qty} adet</span>
+                      <span style="color:var(--accent);">${formatTL(r.total)}</span>
+                    </div>
+                  </div>
+                  <div class="rank-bar-track"><div class="rank-bar-fill" style="width:${pct}%"></div></div>
+                </div>`;
+            })
+            .join('')
+        : `<div class="empty-catalog"><strong>Henüz satılan ürün yok</strong><span>Ödeme alındığında ürün bazlı satış dağılımı oluşur.</span></div>`;
+    } else {
+      const maxCat = stats.catRows.length ? stats.catRows[0].total : 1;
+      bodyHtml = stats.catRows.length
+        ? stats.catRows
+            .map((r) => {
+              const pct = Math.max(4, Math.round((r.total / maxCat) * 100));
+              return `
+                <div class="rank-row">
+                  <div class="rank-row-top">
+                    <span class="rank-row-name">${esc(r.name)}</span>
+                    <div class="rank-row-stats">
+                      <span class="rank-row-qty">${r.qty} adet</span>
+                      <span style="color:var(--accent);">${formatTL(r.total)}</span>
+                    </div>
+                  </div>
+                  <div class="rank-bar-track"><div class="rank-bar-fill" style="width:${pct}%"></div></div>
+                </div>`;
+            })
+            .join('')
+        : `<div class="empty-catalog"><strong>Kategori verisi henüz yok</strong><span>Satış yapıldıkça kategori bazlı ciro burada görünür.</span></div>`;
+    }
+
+    // Archive days list (newest first)
+    const daysIndexed = (state.days || []).map((d, idx) => ({ d, idx })).reverse();
+    const archiveHtml = daysIndexed.length
+      ? daysIndexed
+          .map(({ d, idx }) => {
+            const ds = computeSalesStats(d.sales);
+            const delConf = eodDayDeleteConfirmIdx === idx;
+            return `
+              <div class="archive-day-card" data-day-detail="${idx}">
+                <div class="archive-day-top">
+                  <span class="archive-day-date">${esc(d.date)}</span>
+                  <strong class="archive-day-total">${formatTL(ds.total)}</strong>
+                </div>
+                <div class="archive-day-meta">
+                  <span>Nakit ${formatTL(ds.cash)} &bull; Kart ${formatTL(ds.card)}</span>
+                  <span>${ds.count} adisyon</span>
+                </div>
+                ${d.note ? `<div class="archive-day-note">${esc(d.note)}</div>` : ''}
+                <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:2px;">
+                  <button type="button" class="mini-pill-btn" data-day-csv="${idx}">CSV</button>
+                  <button type="button" class="row-delete-btn ${delConf ? 'confirming' : ''}" data-day-delete="${idx}">
+                    ${delConf ? 'Emin misin?' : 'Sil'}
+                  </button>
+                </div>
+              </div>`;
+          })
+          .join('')
+      : `<div class="ticket-empty" style="padding:20px 10px;">
+           <p>Kapatılan gün yok</p>
+           <small>Gün sonunda "Günü Kapat" dediğinizde kayıtlar burada arşivlenir.</small>
+         </div>`;
+
+    $('eodStage').innerHTML = `
+      <div class="eod-main-panel">
+        <div class="tables-toolbar">
+          <div class="tables-title-block">
+            <h2>Gün Sonu Raporu</h2>
+            <small>Bugünün cirosu, Nakit/Kart dağılımı, ürün bazlı satışlar ve geçmiş gün arşivi.</small>
+          </div>
+          <div class="menu-header-actions">
+            <button type="button" class="pill-btn" data-eod-csv ${!stats.count ? 'disabled style="opacity:.45;cursor:not-allowed;"' : ''}>
+              Excel (CSV) İndir
+            </button>
+          </div>
+        </div>
+
+        <div class="eod-kpi-grid">
+          <div class="eod-kpi-card primary">
+            <span class="eod-kpi-label">Toplam Ciro</span>
+            <strong class="eod-kpi-val">${formatTL(stats.total)}</strong>
+            <span class="eod-kpi-sub">${stats.count} kapanan adisyon</span>
+          </div>
+          <div class="eod-kpi-card">
+            <span class="eod-kpi-label">Nakit</span>
+            <strong class="eod-kpi-val">${formatTL(stats.cash)}</strong>
+            <span class="eod-kpi-sub">Pay: %${cashPct}</span>
+          </div>
+          <div class="eod-kpi-card">
+            <span class="eod-kpi-label">Kart</span>
+            <strong class="eod-kpi-val">${formatTL(stats.card)}</strong>
+            <span class="eod-kpi-sub">Pay: %${cardPct}</span>
+          </div>
+          <div class="eod-kpi-card">
+            <span class="eod-kpi-label">Ort. Adisyon</span>
+            <strong class="eod-kpi-val">${formatTL(stats.avg)}</strong>
+            <span class="eod-kpi-sub">${stats.itemRows.reduce((a, r) => a + r.qty, 0)} satılan ürün</span>
+          </div>
+        </div>
+
+        <div class="split-bar-wrap">
+          <div class="split-bar-labels">
+            <span>Nakit %${cashPct} (${formatTL(stats.cash)})</span>
+            <span>Kart %${cardPct} (${formatTL(stats.card)})</span>
+          </div>
+          <div class="split-bar-track">
+            <div class="split-bar-cash" style="width:${cashPct}%"></div>
+            <div class="split-bar-card" style="width:${cardPct}%"></div>
+          </div>
+        </div>
+
+        ${openAlertHtml}
+
+        <div class="tables-controls">
+          <div class="filter-tabs">
+            <button type="button" class="filter-tab ${eodTab === 'sales' ? 'active' : ''}" data-eod-tab="sales">Adisyonlar (${stats.count})</button>
+            <button type="button" class="filter-tab ${eodTab === 'items' ? 'active' : ''}" data-eod-tab="items">Satılan Ürünler (${stats.itemRows.length})</button>
+            <button type="button" class="filter-tab ${eodTab === 'categories' ? 'active' : ''}" data-eod-tab="categories">Kategoriler (${stats.catRows.length})</button>
+          </div>
+          ${
+            eodTab === 'sales'
+              ? `<div class="filter-tabs">
+                   <button type="button" class="filter-tab ${eodPayFilter === 'all' ? 'active' : ''}" data-eod-pay="all">Tümü</button>
+                   <button type="button" class="filter-tab ${eodPayFilter === 'Nakit' ? 'active' : ''}" data-eod-pay="Nakit">Nakit</button>
+                   <button type="button" class="filter-tab ${eodPayFilter === 'Kart' ? 'active' : ''}" data-eod-pay="Kart">Kart</button>
+                 </div>`
+              : ''
+          }
+        </div>
+
+        <div class="eod-list">${bodyHtml}</div>
+      </div>
+
+      <aside class="eod-side-card">
+        <div class="eod-close-box">
+          <h3>Günü Kapat (Z-Raporu)</h3>
+          <div class="eod-close-summary">
+            <div><span>Nakit</span><strong>${formatTL(stats.cash)}</strong></div>
+            <div><span>Kart</span><strong>${formatTL(stats.card)}</strong></div>
+          </div>
+          <input
+            type="text"
+            id="eodCloseNoteInput"
+            class="form-input"
+            value="${esc(eodCloseNote)}"
+            placeholder="Opsiyonel gün sonu notu (ör. kasa sayımı tam)"
+          >
+          <button
+            type="button"
+            class="${eodCloseConfirm ? 'accent-action-btn' : 'primary-action-btn'}"
+            style="margin-top:0;width:100%;"
+            data-eod-close-day
+            ${!stats.count ? 'disabled style="margin-top:0;width:100%;opacity:.42;cursor:not-allowed;"' : ''}
+          >
+            ${eodCloseConfirm ? 'Emin misin? Günü Kapatmak İçin Tekrar Dokun' : `Günü Kapat (${formatTL(stats.total)})`}
+          </button>
+        </div>
+
+        <div class="eod-archive-wrap">
+          <div class="eod-archive-head">
+            <h3>Geçmiş Günler</h3>
+            <span class="cat-total-badge">${(state.days || []).length}</span>
+          </div>
+          <div class="eod-archive-list">${archiveHtml}</div>
+        </div>
+      </aside>
+    `;
+  }
+
+  function openSaleDetailModal(sale) {
+    const timeStr = sale.closedAt
+      ? new Date(sale.closedAt).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })
+      : '';
+    openModal(`
+      <div class="modal-head">
+        <h3>Adisyon #${sale.ticketNo || ''} — Masa ${sale.table}</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <div class="pay-summary">
+        <div>
+          <div style="font-weight:700;">${esc(sale.pay)} &bull; ${esc(sale.serviceType || 'Masada')}</div>
+          <div style="font-size:12.5px;color:var(--ink-muted);">${timeStr}</div>
+        </div>
+        <strong>${formatTL(sale.total)}</strong>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${(sale.items || [])
+          .map((i) => {
+            const label = i.variant ? `${i.name} (${i.variant})` : i.name;
+            return `
+              <div class="detail-line">
+                <div>
+                  <div class="detail-line-name">${i.qty} × ${esc(label)}</div>
+                  ${i.note ? `<div class="detail-line-note">Not: ${esc(i.note)}</div>` : ''}
+                </div>
+                <span class="detail-line-price">${formatTL(i.price * i.qty)}</span>
+              </div>`;
+          })
+          .join('')}
+      </div>
+    `);
+  }
+
+  function openDayDetailModal(dayIdx) {
+    const day = (state.days || [])[dayIdx];
+    if (!day) return;
+    const stats = computeSalesStats(day.sales);
+    openModal(
+      `
+      <div class="modal-head">
+        <h3>Gün Sonu Arşivi — ${esc(day.date)}</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <div class="eod-kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px;">
+        <div class="eod-kpi-card primary">
+          <span class="eod-kpi-label">Toplam</span>
+          <strong class="eod-kpi-val">${formatTL(stats.total)}</strong>
+          <span class="eod-kpi-sub">${stats.count} adisyon</span>
+        </div>
+        <div class="eod-kpi-card">
+          <span class="eod-kpi-label">Nakit</span>
+          <strong class="eod-kpi-val">${formatTL(stats.cash)}</strong>
+        </div>
+        <div class="eod-kpi-card">
+          <span class="eod-kpi-label">Kart</span>
+          <strong class="eod-kpi-val">${formatTL(stats.card)}</strong>
+        </div>
+      </div>
+      ${day.note ? `<div class="archive-day-note" style="margin-bottom:12px;padding:8px 12px;font-size:13px;"><b>Not:</b> ${esc(day.note)}</div>` : ''}
+      <h4 style="margin:10px 0 8px;">Satılan Ürünler</h4>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;margin-bottom:14px;">
+        ${stats.itemRows
+          .map(
+            (r) => `
+            <div class="detail-line">
+              <span class="detail-line-name">${esc(r.name)} (${r.qty} adet)</span>
+              <span class="detail-line-price">${formatTL(r.total)}</span>
+            </div>`
+          )
+          .join('')}
+      </div>
+      <button type="button" class="primary-action-btn" data-day-csv="${dayIdx}" style="margin-top:0;">
+        Bu Günü Excel (CSV) Olarak İndir
+      </button>
+      `,
+      true
+    );
+  }
+
+  function closeBusinessDay() {
+    if (!state.sales || !state.sales.length) return;
+    if (!eodCloseConfirm) {
+      eodCloseConfirm = true;
+      renderEodStage();
+      return;
+    }
+    const stats = computeSalesStats(state.sales);
+    const dateLabel = new Date().toLocaleString('tr-TR', {
+      dateStyle: 'medium',
+      timeStyle: 'short'
+    });
+    state.days = state.days || [];
+    state.days.push({
+      date: dateLabel,
+      closedAt: new Date().toISOString(),
+      note: eodCloseNote.trim(),
+      sales: state.sales
+    });
+    state.sales = [];
+    eodCloseNote = '';
+    eodCloseConfirm = false;
+    eodVoidConfirmIdx = null;
+    persistState();
+    renderEodStage();
+    showToast(`Gün kapatıldı (${formatTL(stats.total)} arşivlendi).`);
+  }
+
   function renderStageVisibility() {
     const isPos = activeNav === 'pos';
     const isTables = activeNav === 'tables';
     const isMenu = activeNav === 'menu';
+    const isEod = activeNav === 'eod';
     $('mainStage').classList.toggle('hidden', !isPos);
     $('tablesStage').classList.toggle('hidden', !isTables);
     $('menuStage').classList.toggle('hidden', !isMenu);
-    $('comingStage').classList.toggle('hidden', isPos || isTables || isMenu);
+    $('eodStage').classList.toggle('hidden', !isEod);
+    $('comingStage').classList.toggle('hidden', isPos || isTables || isMenu || isEod);
 
     if (isTables) {
       renderTablesStage();
@@ -1012,10 +1464,14 @@
       return;
     }
 
+    if (isEod) {
+      renderEodStage();
+      return;
+    }
+
     if (!isPos) {
       const titles = {
-        eod: ['Gün Sonu Raporu', 'Nakit/Kart dağılımı, satılan ürün özetleri ve gün kapatma arşivi sıradaki adımlarda eklenecek.'],
-        settings: ['Uygulama Ayarları', 'Masa sayısı, yedekleme ve kasa tercihleri sıradaki adımlarda eklenecek.']
+        settings: ['Uygulama Ayarları', 'Masa sayısı, yedekleme ve kasa tercihleri sıradaki adımda eklenecek.']
       };
       const [title, desc] = titles[activeNav] || ['Yakında', ''];
       $('comingStage').innerHTML = `
@@ -1740,6 +2196,86 @@
         return;
       }
 
+      // ================= EOD (GÜN SONU) EVENTS =================
+      const eodTabBtn = e.target.closest('[data-eod-tab]');
+      if (eodTabBtn) {
+        eodTab = eodTabBtn.dataset.eodTab;
+        eodVoidConfirmIdx = null;
+        renderEodStage();
+        return;
+      }
+
+      const eodPayBtn = e.target.closest('[data-eod-pay]');
+      if (eodPayBtn) {
+        eodPayFilter = eodPayBtn.dataset.eodPay;
+        eodVoidConfirmIdx = null;
+        renderEodStage();
+        return;
+      }
+
+      const voidBtn = e.target.closest('[data-sale-void]');
+      if (voidBtn) {
+        const idx = Number(voidBtn.dataset.saleVoid);
+        if (eodVoidConfirmIdx !== idx) {
+          eodVoidConfirmIdx = idx;
+          renderEodStage();
+          return;
+        }
+        const [removed] = state.sales.splice(idx, 1);
+        eodVoidConfirmIdx = null;
+        eodCloseConfirm = false;
+        persistState();
+        renderEodStage();
+        if (removed) showToast(`Masa ${removed.table} adisyonu iptal edildi (${formatTL(removed.total)}).`);
+        return;
+      }
+
+      const saleRow = e.target.closest('[data-sale-detail]');
+      if (saleRow) {
+        const s = state.sales[Number(saleRow.dataset.saleDetail)];
+        if (s) openSaleDetailModal(s);
+        return;
+      }
+
+      if (e.target.closest('[data-eod-close-day]')) {
+        closeBusinessDay();
+        return;
+      }
+
+      if (e.target.closest('[data-eod-csv]')) {
+        exportReportCsv('Bugün (Aktif Gün)', state.sales, eodCloseNote, 'gun-sonu-bugun');
+        return;
+      }
+
+      const dayCsvBtn = e.target.closest('[data-day-csv]');
+      if (dayCsvBtn) {
+        const d = (state.days || [])[Number(dayCsvBtn.dataset.dayCsv)];
+        if (d) exportReportCsv(d.date, d.sales, d.note || '', 'gun-sonu-arsiv');
+        return;
+      }
+
+      const dayDelBtn = e.target.closest('[data-day-delete]');
+      if (dayDelBtn) {
+        const idx = Number(dayDelBtn.dataset.dayDelete);
+        if (eodDayDeleteConfirmIdx !== idx) {
+          eodDayDeleteConfirmIdx = idx;
+          renderEodStage();
+          return;
+        }
+        state.days.splice(idx, 1);
+        eodDayDeleteConfirmIdx = null;
+        persistState();
+        renderEodStage();
+        showToast('Arşiv günü silindi.');
+        return;
+      }
+
+      const dayCard = e.target.closest('[data-day-detail]');
+      if (dayCard) {
+        openDayDetailModal(Number(dayCard.dataset.dayDetail));
+        return;
+      }
+
       // Select table from table picker modal
       const tableTile = e.target.closest('[data-select-table]');
       if (tableTile) {
@@ -1816,6 +2352,8 @@
       } else if (e.target.matches('[data-draft-vprice]') && menuDraft) {
         const idx = Number(e.target.dataset.draftVprice);
         if (menuDraft.variants[idx]) menuDraft.variants[idx].price = e.target.value;
+      } else if (e.target.id === 'eodCloseNoteInput') {
+        eodCloseNote = e.target.value;
       } else if (e.target.matches('[data-table-note]')) {
         const tableNo = Number(e.target.dataset.tableNote);
         if (state.tables[tableNo]) {

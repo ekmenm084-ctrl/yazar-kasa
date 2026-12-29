@@ -109,6 +109,24 @@ ipcMain.handle('dialog:pickImage', async () => {
   }
 });
 
+ipcMain.handle('dialog:saveCsv', async (_event, { defaultName, content }) => {
+  if (!mainWindow) return { canceled: true };
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'Gün Sonu Raporunu Kaydet',
+    defaultPath: defaultName || 'gun-sonu-raporu.csv',
+    filters: [{ name: 'CSV (Excel)', extensions: ['csv'] }]
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  try {
+    // Write UTF-8 with BOM so Turkish characters open cleanly in Excel
+    fs.writeFileSync(result.filePath, '\uFEFF' + content, 'utf-8');
+    return { canceled: false, filePath: result.filePath };
+  } catch (err) {
+    console.error('CSV kaydetme hatasi:', err);
+    return { canceled: true, error: err.message };
+  }
+});
+
 app.whenReady().then(() => {
   createWindow();
 

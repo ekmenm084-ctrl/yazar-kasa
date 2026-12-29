@@ -2018,6 +2018,423 @@ button {
 }
 
 /* ==========================================================================
+   GÜN SONU RAPORU EKRANI (EOD STAGE)
+   ========================================================================== */
+.eod-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 368px;
+  gap: 14px;
+}
+
+.eod-main-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  gap: 13px;
+  box-shadow: var(--shadow-md);
+}
+
+.eod-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.eod-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+
+.eod-kpi-card.primary {
+  background: var(--ink);
+  color: var(--on);
+  border-color: var(--ink);
+}
+
+.eod-kpi-card.primary .eod-kpi-label,
+.eod-kpi-card.primary .eod-kpi-sub {
+  color: var(--on);
+  opacity: 0.78;
+}
+
+.eod-kpi-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.eod-kpi-val {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.eod-kpi-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.split-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.split-bar-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.split-bar-track {
+  height: 10px;
+  border-radius: 99px;
+  background: var(--card);
+  overflow: hidden;
+  display: flex;
+}
+
+.split-bar-cash {
+  background: var(--ink);
+  height: 100%;
+  transition: width 0.25s ease;
+}
+
+.split-bar-card {
+  background: var(--accent);
+  height: 100%;
+  transition: width 0.25s ease;
+}
+
+.open-tables-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1.5px solid rgba(158, 79, 30, 0.35);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.open-tables-alert strong {
+  color: var(--accent);
+}
+
+.eod-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 4px 8px 2px;
+}
+
+.sale-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--line);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sale-row:hover {
+  border-color: var(--line-strong);
+  background: var(--card-hover);
+}
+
+.sale-pay-badge {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.sale-pay-badge.cash {
+  background: var(--ink);
+  color: var(--on);
+}
+
+.sale-pay-badge.card {
+  background: var(--accent);
+  color: #fff8ee;
+}
+
+.sale-row-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.sale-row-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sale-row-items {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sale-row-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.sale-row-total {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.rank-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+}
+
+.rank-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rank-row-name {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.rank-row-stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rank-row-qty {
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.rank-bar-track {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.rank-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+/* Right EOD Close & Archive Card */
+.eod-side-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  gap: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.eod-close-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1.5px solid var(--line-strong);
+  flex-shrink: 0;
+}
+
+.eod-close-box h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.eod-close-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.eod-close-summary div {
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+}
+
+.eod-close-summary span {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.eod-close-summary strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.eod-archive-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eod-archive-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.eod-archive-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.eod-archive-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.archive-day-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.archive-day-card:hover {
+  border-color: var(--line-strong);
+  background: var(--card-hover);
+}
+
+.archive-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.archive-day-date {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.archive-day-total {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.archive-day-meta {
+  font-size: 12px;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.archive-day-note {
+  font-size: 11.5px;
+  color: var(--ink);
+  background: var(--card);
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+@media (max-width: 1180px) {
+  .eod-stage {
+    grid-template-columns: minmax(0, 1fr) 324px;
+  }
+  .eod-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
    COMING SOON STAGE (FOR NEXT STEPS TABS)
    ========================================================================== */
 .coming-stage {
