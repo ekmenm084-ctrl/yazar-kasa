@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -75,6 +75,64 @@ ipcMain.handle('window:toggleFullscreen', () => {
   const next = !mainWindow.isFullScreen();
   mainWindow.setFullScreen(next);
   return next;
+});
+
+ipcMain.handle('window:setFullscreen', (_event, flag) => {
+  if (!mainWindow) return false;
+  mainWindow.setFullScreen(Boolean(flag));
+  return mainWindow.isFullScreen();
+});
+
+ipcMain.handle('window:setTitle', (_event, title) => {
+  if (mainWindow && title) mainWindow.setTitle(String(title));
+  return true;
+});
+
+ipcMain.handle('shell:openDataFolder', async () => {
+  const dir = app.getPath('userData');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  await shell.openPath(dir);
+  return { ok: true, dir };
+});
+
+ipcMain.handle('dialog:exportBackup', async (_event, { defaultName, data }) => {
+  if (!mainWindow) return { canceled: true };
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'Tam Kasa Yedeği Kaydet',
+    defaultPath: defaultName || 'yazar-kasa-yedek.json',
+    filters: [{ name: 'JSON Yedek', extensions: ['json'] }]
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  try {
+    fs.writeFileSync(result.filePath, JSON.stringify(data, null, 2), 'utf-8');
+    return { canceled: false, filePath: result.filePath };
+  } catch (err) {
+    console.error('Yedek kaydetme hatasi:', err);
+    return { canceled: true, error: err.message };
+  }
+});
+
+ipcMain.handle('dialog:importBackup', async () => {
+  if (!mainWindow) return { canceled: true };
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Kasa Yedeğinden Geri Yükle',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON Yedek', extensions: ['json'] }]
+  });
+  if (result.canceled || !result.filePaths || !result.filePaths.length) {
+    return { canceled: true };
+  }
+  try {
+    const raw = fs.readFileSync(result.filePaths[0], 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { canceled: false, error: 'Geçersiz yedek dosyası.' };
+    }
+    return { canceled: false, data: parsed };
+  } catch (err) {
+    console.error('Yedek okuma hatasi:', err);
+    return { canceled: false, error: 'Yedek dosyası okunamadı: ' + err.message };
+  }
 });
 
 ipcMain.handle('app:info', () => ({

@@ -610,6 +610,19 @@ button {
   opacity: 0.72;
 }
 
+.product-card.compact .product-thumb-wrap {
+  display: none;
+}
+
+.product-card.compact .product-body {
+  padding: 12px 13px;
+}
+
+.product-card.compact .product-qty-badge {
+  position: static;
+  margin-left: auto;
+}
+
 .product-thumb-wrap {
   position: relative;
   width: 100%;
@@ -2431,6 +2444,203 @@ button {
   }
   .eod-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
+   AYARLAR EKRANI (SETTINGS STAGE)
+   ========================================================================== */
+.settings-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 372px;
+  gap: 14px;
+}
+
+.settings-main-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  gap: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.settings-card {
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-card-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.settings-card-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.setting-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.setting-toggle-info strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.setting-toggle-info span {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.seg-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.seg-switch-btn {
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  transition: all 0.14s ease;
+}
+
+.seg-switch-btn.active {
+  background: var(--ink);
+  color: var(--on);
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-side-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  gap: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.data-path-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-muted);
+  word-break: break-all;
+  line-height: 1.4;
+}
+
+.data-stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.data-stat-tile {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.data-stat-tile span {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.data-stat-tile strong {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.danger-zone-card {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  border: 1.5px solid rgba(158, 47, 36, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.danger-zone-card h4 {
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--danger);
+}
+
+.danger-action-btn {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--danger);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 700;
+  transition: all 0.14s ease;
+}
+
+.danger-action-btn:hover,
+.danger-action-btn.confirming {
+  background: var(--danger);
+  color: #fff8ee;
+}
+
+@media (max-width: 1180px) {
+  .settings-stage {
+    grid-template-columns: minmax(0, 1fr) 324px;
   }
 }
 

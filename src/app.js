@@ -3,13 +3,24 @@
    ========================================================================== */
 
 (function () {
-  const TOTAL_TABLES = 60;
+  const DEFAULT_TABLE_COUNT = 60;
   const LOCAL_FALLBACK_KEY = 'ahla-kasa-desktop-v1';
+
+  const DEFAULT_SETTINGS = {
+    brandTitle: 'AHLA',
+    brandSubtitle: 'CHOCOLATE & BREW',
+    tableCount: DEFAULT_TABLE_COUNT,
+    defaultServiceType: 'Masada',
+    confirmPayment: true,
+    compactCards: false,
+    startFullscreen: false
+  };
 
   const DEFAULT_STATE = {
     theme: 'light',
     nextTicketNo: 1,
     activeTable: 1,
+    settings: structuredClone(DEFAULT_SETTINGS),
     categories: null, // populated from window.MENU_CATEGORIES on first boot
     menu: null, // populated from window.DEFAULT_MENU_ITEMS on first boot
     tables: {}, // { [tableNo]: { ticketNo, serviceType: 'Masada'|'Gel-Al', note, openedAt, items: [...] } }
@@ -18,6 +29,7 @@
   };
 
   let state = structuredClone(DEFAULT_STATE);
+  let appInfo = { version: '0.1.0', dataPath: 'Yerel Tarayıcı Deposu' };
   let activeNav = 'pos'; // pos | tables | menu | eod | settings
   let activeCategory = 'all';
   let searchQuery = '';
@@ -27,7 +39,7 @@
   let menuFilterCat = 'all';
   let menuFilterStock = 'all'; // all | active | soldout
   let menuSearch = '';
-  let menuDraft = null; // null = new product form, or draft object { mode: 'new'|'edit', id, name, price, desc, kcal, img, categories, available, variants }
+  let menuDraft = null; // null = new product form, or draft object
   let menuDeleteConfirmId = null;
   let catDeleteConfirmId = null;
   let newCatIcon = 'sparkle';
@@ -37,6 +49,8 @@
   let eodCloseConfirm = false;
   let eodVoidConfirmIdx = null;
   let eodDayDeleteConfirmIdx = null;
+  let resetMenuConfirm = false;
+  let resetTodayConfirm = false;
   let editingNoteKey = null;
   let payConfirmMethod = null;
   let clearConfirm = false;
@@ -105,11 +119,35 @@
     return state.tables[state.activeTable] || null;
   }
 
+  function getSettings() {
+    if (!state.settings || typeof state.settings !== 'object') {
+      state.settings = structuredClone(DEFAULT_SETTINGS);
+    }
+    return { ...DEFAULT_SETTINGS, ...state.settings };
+  }
+
+  function getTableCount() {
+    const n = Number(getSettings().tableCount);
+    return Number.isFinite(n) && n >= 1 ? Math.min(200, Math.round(n)) : DEFAULT_TABLE_COUNT;
+  }
+
+  function applyBranding() {
+    const s = getSettings();
+    const title = (s.brandTitle || 'AHLA').trim();
+    const sub = (s.brandSubtitle || '').trim();
+    if ($('brandTitleEl')) $('brandTitleEl').textContent = title;
+    if ($('brandSubtitleEl')) $('brandSubtitleEl').textContent = sub;
+    document.title = `${title} Kasa`;
+    if (window.kasaAPI && window.kasaAPI.setTitle) {
+      window.kasaAPI.setTitle(`${title} Kasa`);
+    }
+  }
+
   function ensureActiveTicket() {
     if (!state.tables[state.activeTable]) {
       state.tables[state.activeTable] = {
         ticketNo: state.nextTicketNo++,
-        serviceType: 'Masada',
+        serviceType: getSettings().defaultServiceType || 'Masada',
         note: '',
         openedAt: new Date().toISOString(),
         items: []
@@ -243,7 +281,8 @@
       console.error('Durum yüklenemedi:', err);
     }
 
-    // Seed categories & menu into state on first launch so edits persist cleanly
+    // Seed categories, settings & menu into state on first launch so edits persist cleanly
+    state.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(state.settings || {}) };
     if (!Array.isArray(state.categories) || !state.categories.length) {
       state.categories = structuredClone(window.MENU_CATEGORIES);
     }
@@ -252,6 +291,12 @@
         available: true,
         ...item
       }));
+    }
+
+    if (window.kasaAPI && window.kasaAPI.getAppInfo) {
+      try {
+        appInfo = await window.kasaAPI.getAppInfo();
+      } catch (_e) {}
     }
   }
 
@@ -386,6 +431,7 @@
       return;
     }
 
+    const compact = !!getSettings().compactCards;
     $('productsGrid').innerHTML = items
       .map((item) => {
         const qty = getItemQtyInActiveTicket(item.id);
@@ -395,14 +441,18 @@
           ? `<img class="product-thumb" src="${esc(item.img)}" alt="${esc(item.name)}" loading="lazy">`
           : EMBLEM_PLACEHOLDER;
         return `
-          <article class="product-card ${qty > 0 ? 'in-cart' : ''} ${soldOut ? 'sold-out' : ''}" data-add-id="${item.id}">
+          <article class="product-card ${compact ? 'compact' : ''} ${qty > 0 ? 'in-cart' : ''} ${soldOut ? 'sold-out' : ''}" data-add-id="${item.id}">
             <div class="product-thumb-wrap">
               ${thumbHtml}
               ${soldOut ? `<span class="product-sold-badge">Tükendi</span>` : ''}
               ${qty > 0 ? `<span class="product-qty-badge">${qty}</span>` : ''}
             </div>
             <div class="product-body">
-              <h3 class="product-name">${esc(item.name)}</h3>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <h3 class="product-name" style="flex:1;">${esc(item.name)}</h3>
+                ${compact && qty > 0 ? `<span class="product-qty-badge">${qty}</span>` : ''}
+                ${compact && soldOut ? `<span class="menu-row-cat-tag" style="background:var(--danger);color:#fff8ee;">Tükendi</span>` : ''}
+              </div>
               <p class="product-desc">${esc(item.desc || '')}</p>
               <div class="product-foot">
                 <span class="product-price">${priceLabel}</span>
@@ -424,7 +474,7 @@
     const totalCount = ticketItemCount(ticket);
 
     $('chipTableText').textContent = `Masa ${state.activeTable}`;
-    $('chipServiceText').textContent = ticket ? ticket.serviceType : 'Masada';
+    $('chipServiceText').textContent = ticket ? ticket.serviceType : getSettings().defaultServiceType || 'Masada';
 
     const statusBadge = $('ticketStatusBadge');
     statusBadge.textContent = hasItems ? 'AÇIK' : 'BOŞ';
@@ -499,15 +549,17 @@
   }
 
   function renderTablesStage() {
+    const tableTotalCount = getTableCount();
+    if (selectedTableInGrid > tableTotalCount) selectedTableInGrid = 1;
     const openCount = openTablesCount();
-    const emptyCount = TOTAL_TABLES - openCount;
+    const emptyCount = Math.max(0, tableTotalCount - openCount);
     const openTotal = totalOpenAmount();
     const q = normalizeTR(tablesSearch.trim());
 
     let tilesHtml = '';
     let visibleCount = 0;
 
-    for (let i = 1; i <= TOTAL_TABLES; i++) {
+    for (let i = 1; i <= tableTotalCount; i++) {
       const t = state.tables[i];
       const occupied = !!(t && t.items && t.items.length > 0);
 
@@ -614,7 +666,7 @@
 
         <div class="tables-controls">
           <div class="filter-tabs" role="tablist">
-            <button type="button" class="filter-tab ${tablesFilter === 'all' ? 'active' : ''}" data-tfilter="all">Tümü (${TOTAL_TABLES})</button>
+            <button type="button" class="filter-tab ${tablesFilter === 'all' ? 'active' : ''}" data-tfilter="all">Tümü (${tableTotalCount})</button>
             <button type="button" class="filter-tab ${tablesFilter === 'open' ? 'active' : ''}" data-tfilter="open">Açık (${openCount})</button>
             <button type="button" class="filter-tab ${tablesFilter === 'empty' ? 'active' : ''}" data-tfilter="empty">Boş (${emptyCount})</button>
           </div>
@@ -1443,43 +1495,183 @@
     showToast(`Gün kapatıldı (${formatTL(stats.total)} arşivlendi).`);
   }
 
+  // =========================================================================
+  // AYARLAR EKRANI (SETTINGS STAGE)
+  // =========================================================================
+  function renderSettingsStage() {
+    const s = getSettings();
+    const openCount = openTablesCount();
+    const totalSalesToday = (state.sales || []).length;
+    const archivedDays = (state.days || []).length;
+
+    $('settingsStage').innerHTML = `
+      <div class="settings-main-panel">
+        <div class="tables-toolbar">
+          <div class="tables-title-block">
+            <h2>Uygulama Ayarları</h2>
+            <small>İşletme bilgileri, masa sayısı, kasa tercihleri ve tam yedekleme yönetimi.</small>
+          </div>
+          <span class="cat-total-badge">Sürüm v${esc(appInfo.version || '0.1.0')}</span>
+        </div>
+
+        <div class="settings-scroll">
+          <div class="settings-card">
+            <div class="settings-card-head">
+              <h3>İşletme &amp; Başlık</h3>
+              <small>Üst çubukta ve pencere başlığında görünen marka adı.</small>
+            </div>
+            <div class="form-row-2">
+              <div class="form-field">
+                <label for="setBrandTitle">İşletme Adı</label>
+                <input type="text" id="setBrandTitle" class="form-input" data-setting-text="brandTitle" value="${esc(s.brandTitle)}" placeholder="Örn: AHLA">
+              </div>
+              <div class="form-field">
+                <label for="setBrandSub">Alt Başlık</label>
+                <input type="text" id="setBrandSub" class="form-input" data-setting-text="brandSubtitle" value="${esc(s.brandSubtitle)}" placeholder="Örn: CHOCOLATE & BREW">
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-head">
+              <h3>Masa &amp; Servis Ayarları</h3>
+              <small>Kafedeki toplam masa sayısını ve yeni adisyon varsayılanlarını belirleyin.</small>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div class="setting-toggle-info">
+                <strong>Toplam Masa Sayısı</strong>
+                <span>Masalar ekranında ve masa seçicide gösterilecek masa adedi (1–200).</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <input type="number" id="setTableCount" min="1" max="200" class="form-input" style="width:90px;text-align:center;font-weight:700;" value="${getTableCount()}">
+                <button type="button" class="mini-pill-btn" data-save-table-count>Uygula</button>
+              </div>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div class="setting-toggle-info">
+                <strong>Varsayılan Servis Tipi</strong>
+                <span>Yeni açılan adisyonların başlangıç servis türü.</span>
+              </div>
+              <div class="seg-switch">
+                <button type="button" class="seg-switch-btn ${s.defaultServiceType === 'Masada' ? 'active' : ''}" data-setting-val="defaultServiceType" data-val="Masada">Masada</button>
+                <button type="button" class="seg-switch-btn ${s.defaultServiceType === 'Gel-Al' ? 'active' : ''}" data-setting-val="defaultServiceType" data-val="Gel-Al">Gel-Al</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-head">
+              <h3>Görünüm &amp; Kasa Tercihleri</h3>
+              <small>Kasa hızı, kart düzeni ve ekran görünüm seçenekleri.</small>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div class="setting-toggle-info">
+                <strong>Uygulama Teması</strong>
+                <span>Karamel (Açık) veya Espresso (Koyu) renk teması.</span>
+              </div>
+              <div class="seg-switch">
+                <button type="button" class="seg-switch-btn ${state.theme !== 'dark' ? 'active' : ''}" data-set-theme="light">Açık (Karamel)</button>
+                <button type="button" class="seg-switch-btn ${state.theme === 'dark' ? 'active' : ''}" data-set-theme="dark">Koyu (Espresso)</button>
+              </div>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div class="setting-toggle-info">
+                <strong>Kasa Ürün Kartı Görünümü</strong>
+                <span>Fotoğraflı standart kartlar veya daha fazla ürün sığdıran hızlı sade görünüm.</span>
+              </div>
+              <div class="seg-switch">
+                <button type="button" class="seg-switch-btn ${!s.compactCards ? 'active' : ''}" data-setting-bool="compactCards" data-val="false">Fotoğraflı</button>
+                <button type="button" class="seg-switch-btn ${s.compactCards ? 'active' : ''}" data-setting-bool="compactCards" data-val="true">Sade Hızlı</button>
+              </div>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div class="setting-toggle-info">
+                <strong>Ödeme Alırken Çift Dokunuş Onayı</strong>
+                <span>Yanlışlıkla hesap kapatmayı önlemek için ikinci dokunuşta onay ister.</span>
+              </div>
+              <div class="seg-switch">
+                <button type="button" class="seg-switch-btn ${s.confirmPayment ? 'active' : ''}" data-setting-bool="confirmPayment" data-val="true">Açık</button>
+                <button type="button" class="seg-switch-btn ${!s.confirmPayment ? 'active' : ''}" data-setting-bool="confirmPayment" data-val="false">Tek Tık</button>
+              </div>
+            </div>
+
+            <div class="setting-toggle-row">
+              <div class="setting-toggle-info">
+                <strong>Açılışta Tam Ekran Başlat</strong>
+                <span>Uygulama açıldığında doğrudan tam ekran kasa moduna geçer.</span>
+              </div>
+              <div class="seg-switch">
+                <button type="button" class="seg-switch-btn ${s.startFullscreen ? 'active' : ''}" data-setting-bool="startFullscreen" data-val="true">Açık</button>
+                <button type="button" class="seg-switch-btn ${!s.startFullscreen ? 'active' : ''}" data-setting-bool="startFullscreen" data-val="false">Kapalı</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="settings-side-card">
+        <div class="settings-card-head">
+          <h3>Yerel Veri &amp; Yedekleme</h3>
+          <small>Harici veritabanı olmadan tüm kayıtlar bu bilgisayarda saklanır.</small>
+        </div>
+
+        <div class="data-stats-grid">
+          <div class="data-stat-tile"><span>Kayıtlı Ürün</span><strong>${getMenuItems().length}</strong></div>
+          <div class="data-stat-tile"><span>Açık Masa</span><strong>${openCount}</strong></div>
+          <div class="data-stat-tile"><span>Bugünkü Adisyon</span><strong>${totalSalesToday}</strong></div>
+          <div class="data-stat-tile"><span>Arşivlenen Gün</span><strong>${archivedDays}</strong></div>
+        </div>
+
+        <div>
+          <span style="display:block;font-size:11.5px;font-weight:700;color:var(--ink-muted);margin-bottom:5px;">Yerel Veri Dosyası</span>
+          <div class="data-path-box">${esc(appInfo.dataPath || 'Yerel depolama')}</div>
+        </div>
+
+        <button type="button" class="secondary-action-btn" data-open-data-folder>Veri Klasörünü Aç</button>
+
+        <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--line);">
+          <button type="button" class="primary-action-btn" style="margin-top:0;" data-backup-export>Tam Yedek Al (.json)</button>
+          <button type="button" class="secondary-action-btn" data-backup-import>Yedekten Geri Yükle (.json)</button>
+        </div>
+
+        <div class="danger-zone-card">
+          <h4>Sıfırlama İşlemleri</h4>
+          <button type="button" class="danger-action-btn ${resetTodayConfirm ? 'confirming' : ''}" data-reset-today>
+            ${resetTodayConfirm ? 'Emin misin? Tekrar dokun' : 'Açık Masaları ve Bugünün Satışlarını Temizle'}
+          </button>
+          <button type="button" class="danger-action-btn ${resetMenuConfirm ? 'confirming' : ''}" data-reset-menu>
+            ${resetMenuConfirm ? 'Emin misin? Tekrar dokun' : 'Menüyü Varsayılana (97 Ürün) Sıfırla'}
+          </button>
+        </div>
+      </aside>
+    `;
+  }
+
   function renderStageVisibility() {
     const isPos = activeNav === 'pos';
     const isTables = activeNav === 'tables';
     const isMenu = activeNav === 'menu';
     const isEod = activeNav === 'eod';
+    const isSettings = activeNav === 'settings';
     $('mainStage').classList.toggle('hidden', !isPos);
     $('tablesStage').classList.toggle('hidden', !isTables);
     $('menuStage').classList.toggle('hidden', !isMenu);
     $('eodStage').classList.toggle('hidden', !isEod);
-    $('comingStage').classList.toggle('hidden', isPos || isTables || isMenu || isEod);
+    $('settingsStage').classList.toggle('hidden', !isSettings);
 
     if (isTables) {
       renderTablesStage();
-      return;
-    }
-
-    if (isMenu) {
+    } else if (isMenu) {
       renderMenuStage();
-      return;
-    }
-
-    if (isEod) {
+    } else if (isEod) {
       renderEodStage();
-      return;
-    }
-
-    if (!isPos) {
-      const titles = {
-        settings: ['Uygulama Ayarları', 'Masa sayısı, yedekleme ve kasa tercihleri sıradaki adımda eklenecek.']
-      };
-      const [title, desc] = titles[activeNav] || ['Yakında', ''];
-      $('comingStage').innerHTML = `
-        <div class="coming-card">
-          <h2>${title}</h2>
-          <p>${desc}</p>
-          <button type="button" class="primary-action-btn" id="backToPosBtn">Kasaya Dön</button>
-        </div>`;
+    } else if (isSettings) {
+      renderSettingsStage();
     }
   }
 
@@ -1624,8 +1816,9 @@
   }
 
   function openMoveTableModal(fromTable) {
+    const count = getTableCount();
     let tiles = '';
-    for (let i = 1; i <= TOTAL_TABLES; i++) {
+    for (let i = 1; i <= count; i++) {
       if (i === fromTable) continue;
       const t = state.tables[i];
       const occupied = !!(t && t.items && t.items.length > 0);
@@ -1728,8 +1921,9 @@
   }
 
   function openTablePickerModal() {
+    const count = getTableCount();
     let tiles = '';
-    for (let i = 1; i <= TOTAL_TABLES; i++) {
+    for (let i = 1; i <= count; i++) {
       const t = state.tables[i];
       const occupied = t && t.items && t.items.length > 0;
       const selected = state.activeTable === i;
@@ -1786,7 +1980,7 @@
     const ticket = getActiveTicket();
     if (!ticket || !ticket.items.length) return;
 
-    if (payConfirmMethod !== method) {
+    if (getSettings().confirmPayment && payConfirmMethod !== method) {
       payConfirmMethod = method;
       openCheckoutModal();
       return;
@@ -1823,6 +2017,7 @@
       state.theme = state.theme === 'dark' ? 'light' : 'dark';
       applyTheme();
       persistState();
+      if (activeNav === 'settings') renderSettingsStage();
     });
 
     // Fullscreen toggle
@@ -2276,6 +2471,156 @@
         return;
       }
 
+      // ================= SETTINGS EVENTS =================
+      const setThemeBtn = e.target.closest('[data-set-theme]');
+      if (setThemeBtn) {
+        state.theme = setThemeBtn.dataset.setTheme;
+        applyTheme();
+        persistState();
+        renderSettingsStage();
+        return;
+      }
+
+      const settingValBtn = e.target.closest('[data-setting-val]');
+      if (settingValBtn) {
+        state.settings = { ...getSettings(), [settingValBtn.dataset.settingVal]: settingValBtn.dataset.val };
+        persistState();
+        renderSettingsStage();
+        showToast('Ayar güncellendi.');
+        return;
+      }
+
+      const settingBoolBtn = e.target.closest('[data-setting-bool]');
+      if (settingBoolBtn) {
+        const key = settingBoolBtn.dataset.settingBool;
+        const val = settingBoolBtn.dataset.val === 'true';
+        state.settings = { ...getSettings(), [key]: val };
+        persistState();
+        if (key === 'startFullscreen' && window.kasaAPI && window.kasaAPI.setFullscreen) {
+          window.kasaAPI.setFullscreen(val);
+        }
+        renderSettingsStage();
+        showToast('Tercih kaydedildi.');
+        return;
+      }
+
+      if (e.target.closest('[data-save-table-count]')) {
+        const raw = Number($('setTableCount')?.value);
+        if (!Number.isFinite(raw) || raw < 1 || raw > 200) {
+          showToast('Masa sayısı 1 ile 200 arasında olmalıdır.');
+          return;
+        }
+        const highestOccupied = Math.max(
+          0,
+          ...Object.keys(state.tables)
+            .filter((k) => state.tables[k]?.items?.length > 0)
+            .map(Number)
+        );
+        if (raw < highestOccupied) {
+          showToast(`Masa ${highestOccupied} şu an açık! En az ${highestOccupied} masa olmalı.`);
+          return;
+        }
+        state.settings = { ...getSettings(), tableCount: Math.round(raw) };
+        if (state.activeTable > raw) state.activeTable = 1;
+        persistState();
+        renderSettingsStage();
+        showToast(`Toplam masa sayısı ${Math.round(raw)} olarak güncellendi.`);
+        return;
+      }
+
+      if (e.target.closest('[data-open-data-folder]')) {
+        if (window.kasaAPI && window.kasaAPI.openDataFolder) {
+          window.kasaAPI.openDataFolder();
+        } else {
+          showToast('Veri klasörü sadece masaüstü uygulamasında açılabilir.');
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-backup-export]')) {
+        const todaySlug = new Date().toISOString().slice(0, 10);
+        const defaultName = `yazar-kasa-yedek-${todaySlug}.json`;
+        if (window.kasaAPI && window.kasaAPI.exportBackup) {
+          window.kasaAPI.exportBackup({ defaultName, data: state }).then((res) => {
+            if (res && !res.canceled) showToast('Tam yedek dosyası kaydedildi.');
+          });
+        } else {
+          const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = defaultName;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('Yedek indirildi.');
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-backup-import]')) {
+        if (window.kasaAPI && window.kasaAPI.importBackup) {
+          window.kasaAPI.importBackup().then((res) => {
+            if (!res || res.canceled) return;
+            if (res.error) {
+              showToast(res.error);
+              return;
+            }
+            if (res.data && typeof res.data === 'object') {
+              state = { ...structuredClone(DEFAULT_STATE), ...res.data };
+              state.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(state.settings || {}) };
+              if (!Array.isArray(state.categories) || !state.categories.length) {
+                state.categories = structuredClone(window.MENU_CATEGORIES);
+              }
+              if (!Array.isArray(state.menu)) {
+                state.menu = structuredClone(window.DEFAULT_MENU_ITEMS).map((i) => ({ available: true, ...i }));
+              }
+              applyTheme();
+              applyBranding();
+              persistState();
+              renderAll();
+              showToast('Yedek başarıyla geri yüklendi.');
+            }
+          });
+        } else {
+          showToast('Yedek yükleme sadece masaüstü uygulamasında çalışır.');
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-reset-today]')) {
+        if (!resetTodayConfirm) {
+          resetTodayConfirm = true;
+          resetMenuConfirm = false;
+          renderSettingsStage();
+          return;
+        }
+        state.tables = {};
+        state.sales = [];
+        state.nextTicketNo = 1;
+        resetTodayConfirm = false;
+        persistState();
+        renderAll();
+        showToast('Açık masalar ve bugünün satışları temizlendi.');
+        return;
+      }
+
+      if (e.target.closest('[data-reset-menu]')) {
+        if (!resetMenuConfirm) {
+          resetMenuConfirm = true;
+          resetTodayConfirm = false;
+          renderSettingsStage();
+          return;
+        }
+        state.categories = structuredClone(window.MENU_CATEGORIES);
+        state.menu = structuredClone(window.DEFAULT_MENU_ITEMS).map((i) => ({ available: true, ...i }));
+        menuDraft = null;
+        resetMenuConfirm = false;
+        persistState();
+        renderAll();
+        showToast('Menü varsayılan 97 ürüne sıfırlandı.');
+        return;
+      }
+
       // Select table from table picker modal
       const tableTile = e.target.closest('[data-select-table]');
       if (tableTile) {
@@ -2352,6 +2697,11 @@
       } else if (e.target.matches('[data-draft-vprice]') && menuDraft) {
         const idx = Number(e.target.dataset.draftVprice);
         if (menuDraft.variants[idx]) menuDraft.variants[idx].price = e.target.value;
+      } else if (e.target.matches('[data-setting-text]')) {
+        const key = e.target.dataset.settingText;
+        state.settings = { ...getSettings(), [key]: e.target.value };
+        applyBranding();
+        persistState();
       } else if (e.target.id === 'eodCloseNoteInput') {
         eodCloseNote = e.target.value;
       } else if (e.target.matches('[data-table-note]')) {
@@ -2414,6 +2764,10 @@
     await loadState();
     selectedTableInGrid = state.activeTable || 1;
     applyTheme();
+    applyBranding();
+    if (getSettings().startFullscreen && window.kasaAPI && window.kasaAPI.setFullscreen) {
+      window.kasaAPI.setFullscreen(true);
+    }
     bindEvents();
     renderAll();
     setInterval(() => {
