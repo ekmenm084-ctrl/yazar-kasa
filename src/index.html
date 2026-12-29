@@ -101,8 +101,8 @@
         <aside class="ticket-pane" aria-label="Aktif adisyon">
           <div class="ticket-card">
             <div class="ticket-header">
-              <button type="button" class="pill-btn" id="openTablePickerBtn">
-                Masa Seç
+              <button type="button" class="pill-btn" id="backToTablesBtn" title="Masalar ekranına dön">
+                ← Masalar
               </button>
               <div class="ticket-meta-right">
                 <div class="ticket-id-row">
@@ -149,16 +149,24 @@
                   <span class="checkout-caption">ÖDENECEK TUTAR</span>
                   <strong class="checkout-amount" id="totalValue">0 ₺</strong>
                 </div>
-                <button type="button" class="checkout-btn" id="checkoutBtn" disabled>
-                  Ödeme Al
-                </button>
+                <div class="checkout-actions">
+                  <button type="button" class="save-table-btn" id="saveTableBtn" disabled title="Siparişi masaya kaydet ve masalara dön">
+                    Kaydet
+                  </button>
+                  <button type="button" class="checkout-btn" id="checkoutBtn" disabled>
+                    Ödeme Al
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </aside>
       </div>
 
-      <!-- SECONDARY STAGE FOR UPCOMING TABS (Masalar / Menü / Gün Sonu / Ayarlar) -->
+      <!-- TABLES STAGE (MASALAR EKRANI) -->
+      <section class="tables-stage hidden" id="tablesStage" aria-label="Masalar ekranı"></section>
+
+      <!-- SECONDARY STAGE FOR UPCOMING TABS (Menü / Gün Sonu / Ayarlar) -->
       <section class="coming-stage hidden" id="comingStage"></section>
     </div>
   </div>

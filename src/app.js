@@ -19,6 +19,9 @@
   let activeNav = 'pos'; // pos | tables | menu | eod | settings
   let activeCategory = 'all';
   let searchQuery = '';
+  let tablesFilter = 'all'; // all | open | empty
+  let tablesSearch = '';
+  let selectedTableInGrid = 1;
   let editingNoteKey = null;
   let payConfirmMethod = null;
   let clearConfirm = false;
@@ -92,11 +95,26 @@
       state.tables[state.activeTable] = {
         ticketNo: state.nextTicketNo++,
         serviceType: 'Masada',
+        note: '',
         openedAt: new Date().toISOString(),
         items: []
       };
     }
     return state.tables[state.activeTable];
+  }
+
+  function formatElapsed(isoStr) {
+    if (!isoStr) return '';
+    const mins = Math.max(0, Math.floor((Date.now() - new Date(isoStr).getTime()) / 60000));
+    if (mins < 1) return 'Az önce';
+    if (mins < 60) return `${mins} dk`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m ? `${h} sa ${m} dk` : `${h} sa`;
+  }
+
+  function totalOpenAmount() {
+    return Object.values(state.tables).reduce((acc, t) => acc + ticketSum(t), 0);
   }
 
   function ticketSum(ticket) {
@@ -320,6 +338,7 @@
     $('ticketItemCount').textContent = `(${totalCount} ürün)`;
     $('subtotalValue').textContent = formatTL(total);
     $('totalValue').textContent = formatTL(total);
+    $('saveTableBtn').disabled = !hasItems;
     $('checkoutBtn').disabled = !hasItems;
 
     if (!hasItems) {
@@ -376,14 +395,200 @@
     }
   }
 
+  function renderTablesStage() {
+    const openCount = openTablesCount();
+    const emptyCount = TOTAL_TABLES - openCount;
+    const openTotal = totalOpenAmount();
+    const q = normalizeTR(tablesSearch.trim());
+
+    let tilesHtml = '';
+    let visibleCount = 0;
+
+    for (let i = 1; i <= TOTAL_TABLES; i++) {
+      const t = state.tables[i];
+      const occupied = !!(t && t.items && t.items.length > 0);
+
+      if (tablesFilter === 'open' && !occupied) continue;
+      if (tablesFilter === 'empty' && occupied) continue;
+
+      if (q) {
+        const hay = normalizeTR(`masa ${i} ${t && t.note ? t.note : ''}`);
+        if (!hay.includes(q)) continue;
+      }
+
+      visibleCount++;
+      const isSelected = selectedTableInGrid === i;
+      const total = occupied ? ticketSum(t) : 0;
+      const count = occupied ? ticketItemCount(t) : 0;
+      const elapsed = occupied ? formatElapsed(t.openedAt) : '';
+
+      tilesHtml += `
+        <button
+          type="button"
+          class="table-card ${occupied ? 'occupied' : ''} ${isSelected ? 'selected' : ''}"
+          data-grid-table="${i}"
+          data-grid-occupied="${occupied ? '1' : '0'}"
+        >
+          <div class="table-card-top">
+            <span class="table-card-num">Masa ${i}</span>
+            <span class="table-card-dot">${occupied ? 'AÇIK' : 'BOŞ'}</span>
+          </div>
+          ${occupied && t.note ? `<div class="table-card-note">${esc(t.note)}</div>` : ''}
+          <div class="table-card-bottom">
+            ${
+              occupied
+                ? `<div class="table-card-total">${formatTL(total)}</div>
+                   <div class="table-card-meta">${count} ürün &bull; ${elapsed}</div>`
+                : `<div class="table-card-empty-hint">Sipariş için tıkla</div>`
+            }
+          </div>
+        </button>`;
+    }
+
+    if (!visibleCount) {
+      tilesHtml = `
+        <div class="empty-catalog">
+          <strong>Eşleşen masa bulunamadı</strong>
+          <span>Filtreyi değiştirin veya aramayı temizleyin.</span>
+        </div>`;
+    }
+
+    // Selected table right detail card
+    const selNum = selectedTableInGrid;
+    const selTicket = state.tables[selNum];
+    const selOccupied = !!(selTicket && selTicket.items && selTicket.items.length > 0);
+    const selTotal = selOccupied ? ticketSum(selTicket) : 0;
+    const selCount = selOccupied ? ticketItemCount(selTicket) : 0;
+
+    const detailItemsHtml = selOccupied
+      ? selTicket.items
+          .map((item) => {
+            const label = item.variant ? `${item.name} (${item.variant})` : item.name;
+            return `
+              <div class="detail-line">
+                <div>
+                  <div class="detail-line-name">${item.qty} × ${esc(label)}</div>
+                  ${item.note ? `<div class="detail-line-note">Not: ${esc(item.note)}</div>` : ''}
+                </div>
+                <span class="detail-line-price">${formatTL(item.price * item.qty)}</span>
+              </div>`;
+          })
+          .join('')
+      : `
+        <div class="ticket-empty">
+          <div class="ticket-empty-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <line x1="3" y1="10" x2="21" y2="10"/>
+            </svg>
+          </div>
+          <p>Masa ${selNum} şu an boş</p>
+          <small>Sipariş girmek için alttaki butona veya boş bir masaya tıklayın.</small>
+        </div>`;
+
+    $('tablesStage').innerHTML = `
+      <div class="tables-main-panel">
+        <div class="tables-toolbar">
+          <div class="tables-title-block">
+            <h2>Masalar</h2>
+            <small>Boş masaya tıklayıp hemen sipariş girin, açık masayı inceleyip düzenleyin veya taşıyın.</small>
+          </div>
+          <div class="tables-kpi-row">
+            <div class="kpi-pill accent">
+              <span>Açık Masa</span>
+              <strong>${openCount}</strong>
+            </div>
+            <div class="kpi-pill">
+              <span>Boş Masa</span>
+              <strong>${emptyCount}</strong>
+            </div>
+            <div class="kpi-pill">
+              <span>Açık Toplam</span>
+              <strong>${formatTL(openTotal)}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="tables-controls">
+          <div class="filter-tabs" role="tablist">
+            <button type="button" class="filter-tab ${tablesFilter === 'all' ? 'active' : ''}" data-tfilter="all">Tümü (${TOTAL_TABLES})</button>
+            <button type="button" class="filter-tab ${tablesFilter === 'open' ? 'active' : ''}" data-tfilter="open">Açık (${openCount})</button>
+            <button type="button" class="filter-tab ${tablesFilter === 'empty' ? 'active' : ''}" data-tfilter="empty">Boş (${emptyCount})</button>
+          </div>
+          <div class="tables-search-wrap">
+            <svg class="tables-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input type="text" id="tablesSearchInput" class="tables-search-input" value="${esc(tablesSearch)}" placeholder="Masa no veya not ara...">
+          </div>
+        </div>
+
+        <div class="tables-grid">${tilesHtml}</div>
+      </div>
+
+      <aside class="table-detail-card">
+        <div class="table-detail-head">
+          <div>
+            <h3>Masa ${selNum}</h3>
+            <div class="table-detail-sub">
+              ${
+                selOccupied
+                  ? `Adisyon #${selTicket.ticketNo} &bull; ${selTicket.serviceType} &bull; ${formatElapsed(selTicket.openedAt)}`
+                  : 'Aktif adisyon yok'
+              }
+            </div>
+          </div>
+          <span class="ticket-status-badge ${selOccupied ? 'open' : ''}">${selOccupied ? 'AÇIK' : 'BOŞ'}</span>
+        </div>
+
+        ${
+          selOccupied
+            ? `<div class="table-note-box">
+                 <label for="tableNoteInput">Masa Notu / Misafir</label>
+                 <input type="text" id="tableNoteInput" class="table-note-input" data-table-note="${selNum}" value="${esc(selTicket.note || '')}" placeholder="Örn: Cam kenarı, bahçe, doğum günü...">
+               </div>`
+            : ''
+        }
+
+        <div class="table-detail-items">${detailItemsHtml}</div>
+
+        <div class="table-detail-footer">
+          <div class="table-detail-total-row">
+            <span>Toplam (${selCount} ürün)</span>
+            <strong>${formatTL(selTotal)}</strong>
+          </div>
+
+          <button type="button" class="primary-action-btn" style="margin-top:0;" data-open-in-pos="${selNum}">
+            ${selOccupied ? 'Sipariş Ekle / Düzenle' : `Masa ${selNum} — Sipariş Gir`}
+          </button>
+
+          ${
+            selOccupied
+              ? `<div class="detail-btn-row">
+                   <button type="button" class="secondary-action-btn" data-move-table="${selNum}">Masa Taşı</button>
+                   <button type="button" class="accent-action-btn" data-pay-table="${selNum}">Ödeme Al</button>
+                 </div>`
+              : ''
+          }
+        </div>
+      </aside>
+    `;
+  }
+
   function renderStageVisibility() {
     const isPos = activeNav === 'pos';
+    const isTables = activeNav === 'tables';
     $('mainStage').classList.toggle('hidden', !isPos);
-    $('comingStage').classList.toggle('hidden', isPos);
+    $('tablesStage').classList.toggle('hidden', !isTables);
+    $('comingStage').classList.toggle('hidden', isPos || isTables);
+
+    if (isTables) {
+      renderTablesStage();
+      return;
+    }
 
     if (!isPos) {
       const titles = {
-        tables: ['Masalar Ekranı', 'Masa planı, salon/bahçe bölmeleri ve detaylı masa yönetimi sıradaki adımda eklenecek. Şu an sağ paneldeki "Masa Seç" butonundan 60 masa arasında geçiş yapabilirsin.'],
         menu: ['Menü Yönetimi', 'Yeni ürün ekleme, fiyat güncelleme ve kategori düzenleme ekranı sıradaki adımlarda eklenecek.'],
         eod: ['Gün Sonu Raporu', 'Nakit/Kart dağılımı, satılan ürün özetleri ve gün kapatma arşivi sıradaki adımlarda eklenecek.'],
         settings: ['Uygulama Ayarları', 'Masa sayısı, yedekleme ve kasa tercihleri sıradaki adımlarda eklenecek.']
@@ -480,6 +685,88 @@
     ticket.serviceType = ticket.serviceType === 'Masada' ? 'Gel-Al' : 'Masada';
     persistState();
     renderTicket();
+  }
+
+  function openTableInPos(tableNo) {
+    state.activeTable = Number(tableNo);
+    selectedTableInGrid = state.activeTable;
+    activeNav = 'pos';
+    clearConfirm = false;
+    editingNoteKey = null;
+    persistState();
+    renderAll();
+  }
+
+  function saveTableAndReturn() {
+    const ticket = getActiveTicket();
+    if (!ticket || !ticket.items || !ticket.items.length) return;
+    const savedTable = state.activeTable;
+    const total = ticketSum(ticket);
+    selectedTableInGrid = savedTable;
+    clearConfirm = false;
+    editingNoteKey = null;
+    persistState();
+    activeNav = 'tables';
+    renderAll();
+    showToast(`Masa ${savedTable} kaydedildi (${formatTL(total)})`);
+  }
+
+  function moveOrMergeTable(fromTable, toTable) {
+    if (fromTable === toTable) return;
+    const src = state.tables[fromTable];
+    if (!src || !src.items || !src.items.length) return;
+
+    const dst = state.tables[toTable];
+    if (!dst || !dst.items || !dst.items.length) {
+      state.tables[toTable] = src;
+      delete state.tables[fromTable];
+      showToast(`Masa ${fromTable} → Masa ${toTable} taşındı.`);
+    } else {
+      // Merge items into destination table
+      src.items.forEach((item) => {
+        const existing = dst.items.find((x) => x.key === item.key && (x.note || '') === (item.note || ''));
+        if (existing) {
+          existing.qty += item.qty;
+        } else {
+          dst.items.push({ ...item });
+        }
+      });
+      if (src.note && !dst.note) dst.note = src.note;
+      delete state.tables[fromTable];
+      showToast(`Masa ${fromTable}, Masa ${toTable} ile birleştirildi.`);
+    }
+
+    state.activeTable = toTable;
+    selectedTableInGrid = toTable;
+    persistState();
+    closeModal();
+    renderAll();
+  }
+
+  function openMoveTableModal(fromTable) {
+    let tiles = '';
+    for (let i = 1; i <= TOTAL_TABLES; i++) {
+      if (i === fromTable) continue;
+      const t = state.tables[i];
+      const occupied = !!(t && t.items && t.items.length > 0);
+      tiles += `
+        <button type="button" class="table-tile ${occupied ? 'occupied' : ''}" data-move-from="${fromTable}" data-move-to="${i}">
+          <span>${i}</span>
+          <small>${occupied ? 'Birleştir' : 'Taşı'}</small>
+        </button>`;
+    }
+
+    openModal(
+      `
+      <div class="modal-head">
+        <h3>Masa ${fromTable} — Taşı veya Birleştir</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--ink-muted);">Boş bir masa seçerseniz adisyon taşınır; açık bir masa seçerseniz iki adisyon birleştirilir.</p>
+      <div class="table-picker-grid">${tiles}</div>
+      `,
+      true
+    );
   }
 
   function clearActiveTicket() {
@@ -682,11 +969,16 @@
       searchInput.focus();
     });
 
-    // Ticket header buttons
-    $('openTablePickerBtn').addEventListener('click', openTablePickerModal);
+    // Ticket header & footer buttons
+    $('backToTablesBtn').addEventListener('click', () => {
+      selectedTableInGrid = state.activeTable;
+      activeNav = 'tables';
+      renderAll();
+    });
     $('chipTableBtn').addEventListener('click', openTablePickerModal);
     $('chipServiceBtn').addEventListener('click', toggleServiceType);
     $('chipClearBtn').addEventListener('click', clearActiveTicket);
+    $('saveTableBtn').addEventListener('click', saveTableAndReturn);
     $('checkoutBtn').addEventListener('click', () => {
       payConfirmMethod = null;
       openCheckoutModal();
@@ -711,7 +1003,62 @@
       const navBtn = e.target.closest('[data-nav]');
       if (navBtn) {
         activeNav = navBtn.dataset.nav;
+        if (activeNav === 'tables') selectedTableInGrid = state.activeTable;
         renderAll();
+        return;
+      }
+
+      // Tables filter tabs
+      const tFilter = e.target.closest('[data-tfilter]');
+      if (tFilter) {
+        tablesFilter = tFilter.dataset.tfilter;
+        renderTablesStage();
+        return;
+      }
+
+      // Table card in Masalar grid:
+      // Empty table -> open straight into Kasa for instant ordering
+      // Occupied table -> select & preview on right panel
+      const gridTile = e.target.closest('[data-grid-table]');
+      if (gridTile) {
+        const tableNo = Number(gridTile.dataset.gridTable);
+        const isOccupied = gridTile.dataset.gridOccupied === '1';
+        selectedTableInGrid = tableNo;
+        if (!isOccupied) {
+          openTableInPos(tableNo);
+        } else {
+          renderTablesStage();
+        }
+        return;
+      }
+
+      // Open selected table in POS
+      const openPosBtn = e.target.closest('[data-open-in-pos]');
+      if (openPosBtn) {
+        openTableInPos(Number(openPosBtn.dataset.openInPos));
+        return;
+      }
+
+      // Open Move/Merge modal
+      const moveBtn = e.target.closest('[data-move-table]');
+      if (moveBtn) {
+        openMoveTableModal(Number(moveBtn.dataset.moveTable));
+        return;
+      }
+
+      // Execute Move/Merge target click
+      const moveTarget = e.target.closest('[data-move-to]');
+      if (moveTarget) {
+        moveOrMergeTable(Number(moveTarget.dataset.moveFrom), Number(moveTarget.dataset.moveTo));
+        return;
+      }
+
+      // Pay directly from Masalar detail panel
+      const payTableBtn = e.target.closest('[data-pay-table]');
+      if (payTableBtn) {
+        state.activeTable = Number(payTableBtn.dataset.payTable);
+        payConfirmMethod = null;
+        openCheckoutModal();
         return;
       }
 
@@ -810,6 +1157,49 @@
       }
     });
 
+    // Double-click any occupied table in Masalar grid to jump straight into Kasa
+    document.addEventListener('dblclick', (e) => {
+      const gridTile = e.target.closest('[data-grid-table]');
+      if (gridTile) {
+        openTableInPos(Number(gridTile.dataset.gridTable));
+      }
+    });
+
+    // Tables search & inline table note live updates
+    document.addEventListener('input', (e) => {
+      if (e.target.id === 'tablesSearchInput') {
+        tablesSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        renderTablesStage();
+        const inp = $('tablesSearchInput');
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(pos, pos);
+        }
+      } else if (e.target.matches('[data-table-note]')) {
+        const tableNo = Number(e.target.dataset.tableNote);
+        if (state.tables[tableNo]) {
+          state.tables[tableNo].note = e.target.value;
+          persistState();
+          // Update only the tile note snippet without stealing input focus
+          const card = document.querySelector(`[data-grid-table="${tableNo}"]`);
+          if (card) {
+            let noteEl = card.querySelector('.table-card-note');
+            if (e.target.value.trim()) {
+              if (!noteEl) {
+                noteEl = document.createElement('div');
+                noteEl.className = 'table-card-note';
+                card.querySelector('.table-card-top').insertAdjacentElement('afterend', noteEl);
+              }
+              noteEl.textContent = e.target.value.trim();
+            } else if (noteEl) {
+              noteEl.remove();
+            }
+          }
+        }
+      }
+    });
+
     // Inline note input save on Enter / Blur / Escape
     document.addEventListener('keydown', (e) => {
       if (e.target.matches('[data-note-input]')) {
@@ -836,10 +1226,16 @@
   // =========================================================================
   async function init() {
     await loadState();
+    selectedTableInGrid = state.activeTable || 1;
     applyTheme();
     bindEvents();
     renderAll();
-    setInterval(updateClock, 15000);
+    setInterval(() => {
+      updateClock();
+      if (activeNav === 'tables' && document.activeElement?.id !== 'tablesSearchInput' && !document.activeElement?.matches?.('[data-table-note]')) {
+        renderTablesStage();
+      }
+    }, 15000);
   }
 
   init();
