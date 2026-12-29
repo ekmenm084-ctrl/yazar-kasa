@@ -2645,6 +2645,207 @@ button {
 }
 
 /* ==========================================================================
+   FİŞ YAZICISI & CANLI TERMAL FİŞ ÖNİZLEMESİ
+   ========================================================================== */
+.form-select {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  outline: none;
+}
+
+.form-select:focus {
+  border-color: var(--ink);
+}
+
+.printer-guide-box {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(158, 79, 30, 0.28);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.printer-guide-box strong {
+  color: var(--accent);
+}
+
+.receipt-preview-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1.5px dashed var(--line-strong);
+  overflow-y: auto;
+  flex: 1;
+  min-height: 260px;
+}
+
+.receipt-paper-frame {
+  background: #ffffff;
+  color: #111111;
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+  transition: width 0.2s ease;
+  flex-shrink: 0;
+}
+
+.receipt-paper-frame.w80 {
+  width: 302px;
+}
+
+.receipt-paper-frame.w58 {
+  width: 224px;
+}
+
+.thermal-receipt {
+  padding: 14px 12px 16px;
+  color: #111111;
+  background: #ffffff;
+  font-family: 'Segoe UI', 'Urbanist', Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.thermal-receipt.size-large {
+  font-size: 15px;
+}
+
+.thermal-receipt .tr-center {
+  text-align: center;
+}
+
+.thermal-receipt .tr-brand {
+  font-size: 1.25em;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+
+.thermal-receipt .tr-sub {
+  font-size: 0.72em;
+  letter-spacing: 0.16em;
+  color: #444;
+  margin-top: 2px;
+}
+
+.thermal-receipt .tr-banner {
+  margin: 9px 0 8px;
+  padding: 5px 6px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.05em;
+  letter-spacing: 0.08em;
+  border-top: 2px solid #111;
+  border-bottom: 2px solid #111;
+}
+
+.thermal-receipt .tr-meta-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+
+.thermal-receipt .tr-table {
+  font-size: 1.45em;
+  font-weight: 900;
+}
+
+.thermal-receipt .tr-service {
+  padding: 2px 8px;
+  border: 1.5px solid #111;
+  border-radius: 4px;
+  font-size: 0.85em;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.thermal-receipt .tr-meta-sub {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85em;
+  color: #333;
+  margin-bottom: 6px;
+}
+
+.thermal-receipt .tr-table-note {
+  margin: 6px 0;
+  padding: 5px 7px;
+  border: 1.5px dashed #111;
+  font-weight: 700;
+  font-size: 0.92em;
+}
+
+.thermal-receipt .tr-hr {
+  border: 0;
+  border-top: 1.5px dashed #111;
+  margin: 8px 0;
+}
+
+.thermal-receipt .tr-item {
+  padding: 4px 0;
+}
+
+.thermal-receipt .tr-item-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 1.06em;
+}
+
+.thermal-receipt .tr-qty {
+  font-weight: 900;
+  margin-right: 4px;
+}
+
+.thermal-receipt .tr-item-note {
+  margin-top: 2px;
+  padding-left: 14px;
+  font-size: 0.9em;
+  font-weight: 700;
+}
+
+.thermal-receipt .tr-total-row {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 800;
+  font-size: 1.02em;
+}
+
+.thermal-receipt .tr-footer {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 0.85em;
+  color: #333;
+}
+
+.item-new-dot {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+/* ==========================================================================
    COMING SOON STAGE (FOR NEXT STEPS TABS)
    ========================================================================== */
 .coming-stage {

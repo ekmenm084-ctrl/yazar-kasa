@@ -101,9 +101,14 @@
         <aside class="ticket-pane" aria-label="Aktif adisyon">
           <div class="ticket-card">
             <div class="ticket-header">
-              <button type="button" class="pill-btn" id="backToTablesBtn" title="Masalar ekranına dön">
-                ← Masalar
-              </button>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button type="button" class="pill-btn" id="backToTablesBtn" title="Masalar ekranına dön">
+                  ← Masalar
+                </button>
+                <button type="button" class="pill-btn hidden" id="ticketPrintBtn" title="Sipariş fişini yazdır veya önizle">
+                  Fiş
+                </button>
+              </div>
               <div class="ticket-meta-right">
                 <div class="ticket-id-row">
                   <span class="ticket-status-badge" id="ticketStatusBadge">BOŞ</span>

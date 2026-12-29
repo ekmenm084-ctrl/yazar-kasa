@@ -185,6 +185,86 @@ ipcMain.handle('dialog:saveCsv', async (_event, { defaultName, content }) => {
   }
 });
 
+ipcMain.handle('printer:list', async () => {
+  if (!mainWindow) return [];
+  try {
+    const printers = await mainWindow.webContents.getPrintersAsync();
+    return printers.map((p) => ({
+      name: p.name,
+      displayName: p.displayName || p.name,
+      isDefault: !!p.isDefault,
+      status: p.status
+    }));
+  } catch (err) {
+    console.error('Yazicilar listelenemedi:', err);
+    return [];
+  }
+});
+
+ipcMain.handle('printer:printHtml', async (_event, payload) => {
+  const {
+    deviceName = '',
+    html = '',
+    paperWidthMm = 80,
+    copies = 1,
+    silent = true
+  } = payload || {};
+
+  const widthMm = Number(paperWidthMm) === 58 ? 58 : 80;
+  const pxWidth = widthMm === 58 ? 220 : 302;
+
+  let printWin = null;
+  try {
+    printWin = new BrowserWindow({
+      width: pxWidth,
+      height: 700,
+      show: false,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    });
+
+    await printWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    await new Promise((r) => setTimeout(r, 120));
+
+    const contentHeightPx = await printWin.webContents.executeJavaScript(
+      'Math.ceil(document.documentElement.scrollHeight || document.body.scrollHeight || 300)'
+    );
+    // 1 CSS px at 96dpi ≈ 264.58 microns; add 8mm bottom margin for thermal cutter
+    const heightMicrons = Math.max(60000, Math.ceil(contentHeightPx * 264.58) + 8000);
+
+    const printResult = await new Promise((resolve) => {
+      printWin.webContents.print(
+        {
+          silent: silent !== false,
+          printBackground: true,
+          deviceName: deviceName || '',
+          copies: Math.max(1, Math.min(3, Number(copies) || 1)),
+          margins: { marginType: 'none' },
+          pageSize: {
+            width: widthMm * 1000,
+            height: heightMicrons
+          }
+        },
+        (success, failureReason) => {
+          resolve({ ok: success, error: failureReason || '' });
+        }
+      );
+    });
+
+    return printResult;
+  } catch (err) {
+    console.error('Fis yazdirma hatasi:', err);
+    return { ok: false, error: err.message };
+  } finally {
+    if (printWin && !printWin.isDestroyed()) {
+      printWin.destroy();
+    }
+  }
+});
+
 app.whenReady().then(() => {
   createWindow();
 

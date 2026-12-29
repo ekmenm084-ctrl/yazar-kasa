@@ -6,6 +6,21 @@
   const DEFAULT_TABLE_COUNT = 60;
   const LOCAL_FALLBACK_KEY = 'ahla-kasa-desktop-v1';
 
+  const DEFAULT_PRINTER_SETTINGS = {
+    printerName: '', // '' = not selected / default Windows printer
+    paperWidth: 80, // 80 | 58
+    autoPrintOnSave: true,
+    onlyNewItems: true,
+    showLogo: true,
+    showBrand: true,
+    headerTitle: 'SİPARİŞ FİŞİ',
+    showPrices: false,
+    fontSize: 'normal', // normal | large
+    copies: 1,
+    footerNote: '',
+    extraFeedLines: 2
+  };
+
   const DEFAULT_SETTINGS = {
     brandTitle: 'AHLA',
     brandSubtitle: 'CHOCOLATE & BREW',
@@ -13,7 +28,8 @@
     defaultServiceType: 'Masada',
     confirmPayment: true,
     compactCards: false,
-    startFullscreen: false
+    startFullscreen: false,
+    printer: structuredClone(DEFAULT_PRINTER_SETTINGS)
   };
 
   const DEFAULT_STATE = {
@@ -51,6 +67,9 @@
   let eodDayDeleteConfirmIdx = null;
   let resetMenuConfirm = false;
   let resetTodayConfirm = false;
+  let settingsTab = 'general'; // general | printer
+  let installedPrinters = [];
+  let previewAsExtra = false;
   let editingNoteKey = null;
   let payConfirmMethod = null;
   let clearConfirm = false;
@@ -123,7 +142,239 @@
     if (!state.settings || typeof state.settings !== 'object') {
       state.settings = structuredClone(DEFAULT_SETTINGS);
     }
-    return { ...DEFAULT_SETTINGS, ...state.settings };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...state.settings,
+      printer: {
+        ...DEFAULT_PRINTER_SETTINGS,
+        ...(state.settings.printer || {})
+      }
+    };
+  }
+
+  function getPrinterSettings() {
+    return getSettings().printer;
+  }
+
+  function updatePrinterSetting(patch) {
+    const s = getSettings();
+    state.settings = {
+      ...s,
+      printer: { ...s.printer, ...patch }
+    };
+    persistState();
+  }
+
+  // =========================================================================
+  // TERMAL SİPARİŞ FİŞİ OLUŞTURUCU & YAZDIRMA MOTORU
+  // =========================================================================
+  function getUnprintedItems(ticket) {
+    if (!ticket || !ticket.items) return [];
+    const delta = [];
+    ticket.items.forEach((item) => {
+      const printed = Number(item.printedQty) || 0;
+      const diff = item.qty - printed;
+      if (diff > 0) {
+        delta.push({ ...item, qty: diff });
+      }
+    });
+    return delta;
+  }
+
+  function buildOrderReceiptInnerHtml(payload, cfg) {
+    const s = getSettings();
+    const p = cfg || getPrinterSettings();
+    const items = payload.items || [];
+    const isExtra = !!payload.isExtra;
+    const bannerText = isExtra
+      ? 'EK SİPARİŞ FİŞİ'
+      : (p.headerTitle || 'SİPARİŞ FİŞİ').trim().toLocaleUpperCase('tr-TR');
+    const timeStr = payload.timeStr || new Date().toLocaleString('tr-TR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const totalQty = items.reduce((a, i) => a + i.qty, 0);
+    const totalPrice = items.reduce((a, i) => a + i.price * i.qty, 0);
+
+    const logoSvg = p.showLogo
+      ? `<div class="tr-center" style="margin-bottom:4px;">
+           <svg width="24" height="34" viewBox="0 0 34 48" fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+             <path d="M14 46C-2 32-2 16 14 2C30 16 30 32 21 44M21 2C35 14 35 32 25 42M14 13C7 22 7 30 12 36"/>
+           </svg>
+         </div>`
+      : '';
+
+    const brandHtml = p.showBrand
+      ? `<div class="tr-center">
+           <div class="tr-brand">${esc((s.brandTitle || 'AHLA').trim())}</div>
+           ${s.brandSubtitle ? `<div class="tr-sub">${esc(s.brandSubtitle.trim())}</div>` : ''}
+         </div>`
+      : '';
+
+    const itemsHtml = items
+      .map((item) => {
+        const label = item.variant ? `${item.name} (${item.variant})` : item.name;
+        return `
+          <div class="tr-item">
+            <div class="tr-item-row">
+              <span><span class="tr-qty">${item.qty}×</span> ${esc(label)}</span>
+              ${p.showPrices ? `<span>${formatTL(item.price * item.qty)}</span>` : ''}
+            </div>
+            ${item.note ? `<div class="tr-item-note">↳ NOT: ${esc(item.note)}</div>` : ''}
+          </div>`;
+      })
+      .join('');
+
+    const feedBreaks = '<div style="height:' + (Number(p.extraFeedLines) || 0) * 10 + 'px;"></div>';
+
+    return `
+      <div class="thermal-receipt ${p.fontSize === 'large' ? 'size-large' : ''}">
+        ${logoSvg}
+        ${brandHtml}
+        <div class="tr-banner">${esc(bannerText)}</div>
+        <div class="tr-meta-hero">
+          <span class="tr-table">MASA ${esc(payload.table)}</span>
+          <span class="tr-service">${esc(payload.serviceType || 'Masada')}</span>
+        </div>
+        <div class="tr-meta-sub">
+          <span>Adisyon #${esc(payload.ticketNo || 1)}</span>
+          <span>${esc(timeStr)}</span>
+        </div>
+        ${payload.tableNote ? `<div class="tr-table-note">MASA NOTU: ${esc(payload.tableNote)}</div>` : ''}
+        <hr class="tr-hr">
+        ${itemsHtml}
+        <hr class="tr-hr">
+        <div class="tr-total-row">
+          <span>TOPLAM: ${totalQty} ÜRÜN</span>
+          ${p.showPrices ? `<span>${formatTL(totalPrice)}</span>` : ''}
+        </div>
+        ${p.footerNote ? `<div class="tr-footer">${esc(p.footerNote)}</div>` : ''}
+        ${feedBreaks}
+      </div>`;
+  }
+
+  function buildPrintableDocumentHtml(payload, cfg) {
+    const p = cfg || getPrinterSettings();
+    const widthMm = Number(p.paperWidth) === 58 ? 58 : 80;
+    const inner = buildOrderReceiptInnerHtml(payload, p);
+    return `<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<style>
+  @page { margin: 0; size: ${widthMm}mm auto; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: ${widthMm}mm;
+    background: #fff;
+    color: #000;
+    font-family: 'Segoe UI', Arial, sans-serif;
+  }
+  .thermal-receipt { padding: 3mm 3mm 4mm; font-size: ${widthMm === 58 ? '11.5px' : '13px'}; line-height: 1.32; color: #000; }
+  .thermal-receipt.size-large { font-size: ${widthMm === 58 ? '13.5px' : '15.5px'}; }
+  .tr-center { text-align: center; }
+  .tr-brand { font-size: 1.25em; font-weight: 800; letter-spacing: 0.16em; }
+  .tr-sub { font-size: 0.72em; letter-spacing: 0.14em; margin-top: 2px; }
+  .tr-banner { margin: 7px 0; padding: 4px 4px; text-align: center; font-weight: 800; font-size: 1.05em; letter-spacing: 0.06em; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+  .tr-meta-hero { display: flex; align-items: center; justify-content: space-between; margin: 5px 0 3px; }
+  .tr-table { font-size: 1.45em; font-weight: 900; }
+  .tr-service { padding: 2px 6px; border: 1.5px solid #000; border-radius: 3px; font-size: 0.82em; font-weight: 800; text-transform: uppercase; }
+  .tr-meta-sub { display: flex; justify-content: space-between; font-size: 0.82em; margin-bottom: 5px; }
+  .tr-table-note { margin: 5px 0; padding: 4px 6px; border: 1.5px dashed #000; font-weight: 700; font-size: 0.9em; }
+  .tr-hr { border: 0; border-top: 1.5px dashed #000; margin: 6px 0; }
+  .tr-item { padding: 3px 0; }
+  .tr-item-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 1.06em; }
+  .tr-qty { font-weight: 900; margin-right: 3px; }
+  .tr-item-note { margin-top: 2px; padding-left: 12px; font-size: 0.9em; font-weight: 700; }
+  .tr-total-row { display: flex; justify-content: space-between; font-weight: 800; font-size: 1.02em; }
+  .tr-footer { margin-top: 7px; text-align: center; font-size: 0.84em; }
+</style>
+</head>
+<body>${inner}</body>
+</html>`;
+  }
+
+  async function refreshInstalledPrinters() {
+    if (window.kasaAPI && window.kasaAPI.listPrinters) {
+      try {
+        installedPrinters = await window.kasaAPI.listPrinters();
+      } catch (_e) {
+        installedPrinters = [];
+      }
+    }
+    return installedPrinters;
+  }
+
+  async function printOrderSlip(payload, options = {}) {
+    const p = getPrinterSettings();
+    const html = buildPrintableDocumentHtml(payload, p);
+    if (!window.kasaAPI || !window.kasaAPI.printReceipt) {
+      showToast('Yazdırma sadece Windows masaüstü uygulamasında çalışır.');
+      return { ok: false, noApi: true };
+    }
+    return await window.kasaAPI.printReceipt({
+      deviceName: p.printerName || '',
+      html,
+      paperWidthMm: p.paperWidth,
+      copies: options.copies || p.copies || 1,
+      silent: options.silent !== false
+    });
+  }
+
+  function openReceiptPreviewModal(tableNo, forceFull = false) {
+    const ticket = state.tables[tableNo];
+    if (!ticket || !ticket.items || !ticket.items.length) {
+      showToast('Bu masada yazdırılacak ürün yok.');
+      return;
+    }
+    const p = getPrinterSettings();
+    const unprinted = getUnprintedItems(ticket);
+    const hasPreviouslyPrinted = ticket.items.some((i) => (Number(i.printedQty) || 0) > 0);
+    const useDelta = !forceFull && p.onlyNewItems && hasPreviouslyPrinted && unprinted.length > 0;
+    const itemsToPrint = useDelta ? unprinted : ticket.items;
+
+    const payload = {
+      table: tableNo,
+      ticketNo: ticket.ticketNo,
+      serviceType: ticket.serviceType,
+      tableNote: ticket.note || '',
+      items: itemsToPrint,
+      isExtra: useDelta
+    };
+
+    openModal(`
+      <div class="modal-head">
+        <h3>Sipariş Fişi Önizleme — Masa ${tableNo}</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <div class="receipt-preview-stage" style="max-height:54vh;">
+        <div class="receipt-paper-frame ${Number(p.paperWidth) === 58 ? 'w58' : 'w80'}">
+          ${buildOrderReceiptInnerHtml(payload, p)}
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">
+        <div style="font-size:12px;color:var(--ink-muted);text-align:center;">
+          Yazıcı: <b>${esc(p.printerName || 'Varsayılan Windows Yazıcısı')}</b> &bull; Kağıt: <b>${p.paperWidth} mm</b>
+        </div>
+        <div class="detail-btn-row">
+          ${
+            hasPreviouslyPrinted && unprinted.length > 0
+              ? `<button type="button" class="secondary-action-btn" data-manual-print="${tableNo}" data-print-mode="${useDelta ? 'full' : 'delta'}">
+                   ${useDelta ? 'Tüm Siparişi Gör' : 'Sadece Yenileri Gör'}
+                 </button>`
+              : `<button type="button" class="secondary-action-btn" data-close-modal>Kapat</button>`
+          }
+          <button type="button" class="accent-action-btn" data-do-print-table="${tableNo}" data-print-delta="${useDelta ? '1' : '0'}">
+            Fişi Yazdır
+          </button>
+        </div>
+      </div>
+    `);
   }
 
   function getTableCount() {
@@ -488,10 +739,18 @@
     clearBtn.classList.toggle('hidden', !hasItems);
     clearBtn.textContent = clearConfirm ? 'Emin misin?' : 'Temizle';
 
+    if ($('ticketPrintBtn')) {
+      $('ticketPrintBtn').classList.toggle('hidden', !hasItems);
+    }
+
+    const unprintedCount = ticket ? getUnprintedItems(ticket).reduce((a, i) => a + i.qty, 0) : 0;
+    const pCfg = getPrinterSettings();
     $('ticketItemCount').textContent = `(${totalCount} ürün)`;
     $('subtotalValue').textContent = formatTL(total);
     $('totalValue').textContent = formatTL(total);
     $('saveTableBtn').disabled = !hasItems;
+    $('saveTableBtn').textContent =
+      pCfg.autoPrintOnSave && hasItems && unprintedCount > 0 ? 'Kaydet & Fiş' : 'Kaydet';
     $('checkoutBtn').disabled = !hasItems;
 
     if (!hasItems) {
@@ -512,6 +771,8 @@
     $('ticketItems').innerHTML = items
       .map((item) => {
         const displayName = item.variant ? `${item.name} (${item.variant})` : item.name;
+        const newDiff = item.qty - (Number(item.printedQty) || 0);
+        const newTag = newDiff > 0 && item.printedQty ? `<span class="item-new-dot">+${newDiff} yeni</span>` : '';
         const isEditingNote = editingNoteKey === item.key;
         const noteHtml = isEditingNote
           ? `<input type="text" class="item-note-input" data-note-input="${esc(item.key)}" value="${esc(item.note || '')}" placeholder="Örn: az şekerli, buzsuz, ekstra sos... (Enter)">`
@@ -523,7 +784,7 @@
           <div class="ticket-item-card">
             <div class="ticket-item-top">
               <div class="ticket-item-info">
-                <div class="ticket-item-name">${esc(displayName)}</div>
+                <div class="ticket-item-name">${esc(displayName)}${newTag}</div>
                 <div class="ticket-item-prices">
                   ${formatTL(item.price)} &bull; <span class="line-total">${formatTL(item.price * item.qty)}</span>
                 </div>
@@ -720,9 +981,10 @@
           ${
             selOccupied
               ? `<div class="detail-btn-row">
+                   <button type="button" class="secondary-action-btn" data-preview-receipt="${selNum}">Sipariş Fişi</button>
                    <button type="button" class="secondary-action-btn" data-move-table="${selNum}">Masa Taşı</button>
-                   <button type="button" class="accent-action-btn" data-pay-table="${selNum}">Ödeme Al</button>
-                 </div>`
+                 </div>
+                 <button type="button" class="accent-action-btn" style="width:100%;" data-pay-table="${selNum}">Ödeme Al</button>`
               : ''
           }
         </div>
@@ -1496,23 +1758,225 @@
   }
 
   // =========================================================================
-  // AYARLAR EKRANI (SETTINGS STAGE)
+  // AYARLAR EKRANI (SETTINGS STAGE: Genel & Veri + Fiş Yazıcısı & Şablon)
   // =========================================================================
   function renderSettingsStage() {
     const s = getSettings();
+    const p = s.printer;
     const openCount = openTablesCount();
     const totalSalesToday = (state.sales || []).length;
     const archivedDays = (state.days || []).length;
 
+    const topSubTabs = `
+      <div class="tables-toolbar">
+        <div class="tables-title-block">
+          <h2>Uygulama Ayarları</h2>
+          <small>${
+            settingsTab === 'printer'
+              ? 'Termal sipariş fişi yazıcısı bağlantısı, otomatik yazdırma ve canlı fiş tasarımı.'
+              : 'İşletme bilgileri, masa sayısı, kasa tercihleri ve tam yedekleme yönetimi.'
+          }</small>
+        </div>
+        <div class="filter-tabs">
+          <button type="button" class="filter-tab ${settingsTab === 'general' ? 'active' : ''}" data-set-tab="general">Genel &amp; Veri</button>
+          <button type="button" class="filter-tab ${settingsTab === 'printer' ? 'active' : ''}" data-set-tab="printer">Fiş Yazıcısı &amp; Şablon</button>
+        </div>
+      </div>`;
+
+    if (settingsTab === 'printer') {
+      const samplePayload = previewAsExtra
+        ? {
+            table: 5,
+            ticketNo: 14,
+            serviceType: 'Masada',
+            tableNote: 'Cam kenarı',
+            isExtra: true,
+            items: [
+              { name: 'Latte', variant: '', price: 187, qty: 1, note: 'Yulaf sütlü' },
+              { name: 'Brownie', variant: '', price: 363, qty: 1, note: 'Sıcak servis' }
+            ]
+          }
+        : {
+            table: 5,
+            ticketNo: 14,
+            serviceType: 'Masada',
+            tableNote: 'Cam kenarı',
+            isExtra: false,
+            items: [
+              { name: 'Ahla', variant: '', price: 396, qty: 1, note: '' },
+              { name: 'Latte', variant: '', price: 187, qty: 2, note: 'Az sütlü, ekstra sıcak' },
+              { name: 'Kruvasan', variant: 'Meyveli & Çikolatalı', price: 418, qty: 1, note: '' }
+            ]
+          };
+
+      const printerOptions = [
+        `<option value="">Varsayılan Windows Yazıcısı</option>`,
+        ...installedPrinters.map(
+          (pr) =>
+            `<option value="${esc(pr.name)}" ${p.printerName === pr.name ? 'selected' : ''}>${esc(pr.displayName)}${pr.isDefault ? ' (Varsayılan)' : ''}</option>`
+        )
+      ];
+      if (p.printerName && !installedPrinters.some((pr) => pr.name === p.printerName)) {
+        printerOptions.push(`<option value="${esc(p.printerName)}" selected>${esc(p.printerName)} (Kayıtlı)</option>`);
+      }
+
+      $('settingsStage').innerHTML = `
+        <div class="settings-main-panel">
+          ${topSubTabs}
+
+          <div class="settings-scroll">
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <h3>Termal Fiş Yazıcısı Bağlantısı</h3>
+                <small>USB, Ethernet (LAN) veya Bluetooth ile Windows'a kurulu tüm termal fiş yazıcıları desteklenir.</small>
+              </div>
+
+              <div class="printer-guide-box">
+                <strong>Nasıl Bağlanır?</strong> Termal yazıcınızı bilgisayara takıp Windows sürücüsünü kurun; ardından aşağıdan <b>Yenile</b>'ye basıp yazıcınızı seçin ve <b>Test Fişi Yazdır</b> ile kontrol edin.
+              </div>
+
+              <div class="form-field">
+                <label for="printerSelect">Windows Fiş Yazıcısı</label>
+                <div style="display:flex;gap:8px;">
+                  <select id="printerSelect" class="form-select" data-printer-select>${printerOptions.join('')}</select>
+                  <button type="button" class="mini-pill-btn" style="white-space:nowrap;" data-printer-refresh>Yenile</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Kağıt Genişliği</strong>
+                  <span>Standart kafe adisyon yazıcıları 80 mm, küçük cihazlar 58 mm kullanır.</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${Number(p.paperWidth) !== 58 ? 'active' : ''}" data-pnum="paperWidth" data-val="80">80 mm</button>
+                  <button type="button" class="seg-switch-btn ${Number(p.paperWidth) === 58 ? 'active' : ''}" data-pnum="paperWidth" data-val="58">58 mm</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Kopya Sayısı</strong>
+                  <span>Her sipariş yazdırıldığında kaç adet fiş çıkacağı.</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${Number(p.copies) !== 2 ? 'active' : ''}" data-pnum="copies" data-val="1">1 Kopya</button>
+                  <button type="button" class="seg-switch-btn ${Number(p.copies) === 2 ? 'active' : ''}" data-pnum="copies" data-val="2">2 Kopya</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <h3>Otomatik Yazdırma Davranışı</h3>
+                <small>Masaya sipariş girilip "Kaydet" butonuna basıldığında yazıcının davranışı.</small>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Kaydet Deyince Otomatik Fiş Yazdır</strong>
+                  <span>Sipariş kaydedildiği anda beklemeden mutfak/bar yazıcısına gönderir.</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${p.autoPrintOnSave ? 'active' : ''}" data-pbool="autoPrintOnSave" data-val="true">Açık</button>
+                  <button type="button" class="seg-switch-btn ${!p.autoPrintOnSave ? 'active' : ''}" data-pbool="autoPrintOnSave" data-val="false">Manuel</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Ek Sipariş Modu</strong>
+                  <span>Sonradan ürün eklendiğinde sadece yeni eklenenleri mi, tüm masayı mı yazdırsın?</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${p.onlyNewItems ? 'active' : ''}" data-pbool="onlyNewItems" data-val="true">Sadece Yeniler</button>
+                  <button type="button" class="seg-switch-btn ${!p.onlyNewItems ? 'active' : ''}" data-pbool="onlyNewItems" data-val="false">Tüm Sipariş</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <h3>Fiş Şablonu &amp; Görünüm</h3>
+                <small>Yaptığınız her değişiklik sağdaki canlı termal fiş önizlemesinde anında görünür.</small>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="pHeaderTitle">Fiş Başlığı</label>
+                  <input type="text" id="pHeaderTitle" class="form-input" data-ptext="headerTitle" value="${esc(p.headerTitle)}" placeholder="SİPARİŞ FİŞİ">
+                </div>
+                <div class="form-field">
+                  <label for="pFooterNote">Alt Not (Opsiyonel)</label>
+                  <input type="text" id="pFooterNote" class="form-input" data-ptext="footerNote" value="${esc(p.footerNote)}" placeholder="Örn: Mutfak / Bar Hazırlık">
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Üstte Logo ve Kafe Adı</strong>
+                  <span>Fişin en üstünde amblem ve işletme adını gösterir.</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${p.showLogo ? 'active' : ''}" data-pbool="showLogo" data-val="true">Logo Açık</button>
+                  <button type="button" class="seg-switch-btn ${!p.showLogo ? 'active' : ''}" data-pbool="showLogo" data-val="false">Gizli</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Sipariş Fişinde Fiyat Göster</strong>
+                  <span>Mutfak hazırlık fişleri genelde fiyatsızdır; isterseniz açabilirsiniz.</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${!p.showPrices ? 'active' : ''}" data-pbool="showPrices" data-val="false">Gizli</button>
+                  <button type="button" class="seg-switch-btn ${p.showPrices ? 'active' : ''}" data-pbool="showPrices" data-val="true">Göster</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Yazı Boyutu</strong>
+                  <span>Mutfakta uzaktan rahat okumak için Büyük boyut seçilebilir.</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${p.fontSize !== 'large' ? 'active' : ''}" data-pstr="fontSize" data-val="normal">Normal</button>
+                  <button type="button" class="seg-switch-btn ${p.fontSize === 'large' ? 'active' : ''}" data-pstr="fontSize" data-val="large">Büyük</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="settings-side-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div class="settings-card-head">
+              <h3>Canlı Fiş Önizleme</h3>
+              <small>${p.paperWidth} mm termal kağıt görünümü</small>
+            </div>
+            <div class="seg-switch">
+              <button type="button" class="seg-switch-btn ${!previewAsExtra ? 'active' : ''}" data-preview-type="normal">İlk</button>
+              <button type="button" class="seg-switch-btn ${previewAsExtra ? 'active' : ''}" data-preview-type="extra">Ek</button>
+            </div>
+          </div>
+
+          <div class="receipt-preview-stage">
+            <div class="receipt-paper-frame ${Number(p.paperWidth) === 58 ? 'w58' : 'w80'}" id="liveReceiptPreview">
+              ${buildOrderReceiptInnerHtml(samplePayload, p)}
+            </div>
+          </div>
+
+          <button type="button" class="primary-action-btn" style="margin-top:0;" data-printer-test>
+            Test Fişi Yazdır
+          </button>
+        </aside>
+      `;
+      return;
+    }
+
     $('settingsStage').innerHTML = `
       <div class="settings-main-panel">
-        <div class="tables-toolbar">
-          <div class="tables-title-block">
-            <h2>Uygulama Ayarları</h2>
-            <small>İşletme bilgileri, masa sayısı, kasa tercihleri ve tam yedekleme yönetimi.</small>
-          </div>
-          <span class="cat-total-badge">Sürüm v${esc(appInfo.version || '0.1.0')}</span>
-        </div>
+        ${topSubTabs}
 
         <div class="settings-scroll">
           <div class="settings-card">
@@ -1729,6 +2193,8 @@
     if (ticket.items[idx].qty <= 0) {
       ticket.items.splice(idx, 1);
       if (editingNoteKey === key) editingNoteKey = null;
+    } else if ((Number(ticket.items[idx].printedQty) || 0) > ticket.items[idx].qty) {
+      ticket.items[idx].printedQty = ticket.items[idx].qty;
     }
 
     if (ticket.items.length === 0) {
@@ -1769,18 +2235,53 @@
     renderAll();
   }
 
-  function saveTableAndReturn() {
+  async function saveTableAndReturn() {
     const ticket = getActiveTicket();
     if (!ticket || !ticket.items || !ticket.items.length) return;
     const savedTable = state.activeTable;
     const total = ticketSum(ticket);
+    const p = getPrinterSettings();
+
+    let printMsg = '';
+    if (p.autoPrintOnSave) {
+      const hasPreviouslyPrinted = ticket.items.some((i) => (Number(i.printedQty) || 0) > 0);
+      const unprinted = getUnprintedItems(ticket);
+      const useDelta = p.onlyNewItems && hasPreviouslyPrinted;
+      const itemsToPrint = useDelta ? unprinted : ticket.items;
+
+      if (itemsToPrint.length > 0) {
+        if (p.printerName) {
+          const payload = {
+            table: savedTable,
+            ticketNo: ticket.ticketNo,
+            serviceType: ticket.serviceType,
+            tableNote: ticket.note || '',
+            items: itemsToPrint,
+            isExtra: useDelta
+          };
+          const res = await printOrderSlip(payload);
+          if (res && res.ok) {
+            ticket.items.forEach((i) => {
+              i.printedQty = i.qty;
+            });
+            printMsg = useDelta ? ' • Ek sipariş fişi yazdırıldı' : ' • Sipariş fişi yazdırıldı';
+          } else {
+            printMsg = ' • Yazıcıya ulaşılamadı';
+          }
+        } else {
+          // Mark printedQty even when printer isn't picked yet? No, keep unprinted so once printer is picked it's ready, and inform clearly
+          printMsg = ' • Yazıcı seçilmedi (Ayarlar > Fiş Yazıcısı)';
+        }
+      }
+    }
+
     selectedTableInGrid = savedTable;
     clearConfirm = false;
     editingNoteKey = null;
     persistState();
     activeNav = 'tables';
     renderAll();
-    showToast(`Masa ${savedTable} kaydedildi (${formatTL(total)})`);
+    showToast(`Masa ${savedTable} kaydedildi (${formatTL(total)})${printMsg}`);
   }
 
   function moveOrMergeTable(fromTable, toTable) {
@@ -2053,6 +2554,9 @@
       activeNav = 'tables';
       renderAll();
     });
+    if ($('ticketPrintBtn')) {
+      $('ticketPrintBtn').addEventListener('click', () => openReceiptPreviewModal(state.activeTable));
+    }
     $('chipTableBtn').addEventListener('click', openTablePickerModal);
     $('chipServiceBtn').addEventListener('click', toggleServiceType);
     $('chipClearBtn').addEventListener('click', clearActiveTicket);
@@ -2121,6 +2625,54 @@
       const moveBtn = e.target.closest('[data-move-table]');
       if (moveBtn) {
         openMoveTableModal(Number(moveBtn.dataset.moveTable));
+        return;
+      }
+
+      // Manual receipt preview from Masalar detail panel
+      const prevRecBtn = e.target.closest('[data-preview-receipt]');
+      if (prevRecBtn) {
+        openReceiptPreviewModal(Number(prevRecBtn.dataset.previewReceipt));
+        return;
+      }
+
+      // Toggle Full vs Delta inside Receipt Preview modal
+      const manPrintMode = e.target.closest('[data-manual-print]');
+      if (manPrintMode) {
+        const tbl = Number(manPrintMode.dataset.manualPrint);
+        const full = manPrintMode.dataset.printMode === 'full';
+        openReceiptPreviewModal(tbl, full);
+        return;
+      }
+
+      // Execute manual print from Receipt Preview modal
+      const doPrintBtn = e.target.closest('[data-do-print-table]');
+      if (doPrintBtn) {
+        const tbl = Number(doPrintBtn.dataset.doPrintTable);
+        const isDelta = doPrintBtn.dataset.printDelta === '1';
+        const ticket = state.tables[tbl];
+        if (!ticket || !ticket.items.length) return;
+        const itemsToPrint = isDelta ? getUnprintedItems(ticket) : ticket.items;
+        const payload = {
+          table: tbl,
+          ticketNo: ticket.ticketNo,
+          serviceType: ticket.serviceType,
+          tableNote: ticket.note || '',
+          items: itemsToPrint,
+          isExtra: isDelta
+        };
+        printOrderSlip(payload).then((res) => {
+          if (res && res.ok) {
+            ticket.items.forEach((i) => {
+              i.printedQty = i.qty;
+            });
+            persistState();
+            closeModal();
+            renderAll();
+            showToast(`Masa ${tbl} sipariş fişi yazdırıldı.`);
+          } else {
+            showToast('Yazdırma başarısız. Ayarlar > Fiş Yazıcısı bölümünü kontrol edin.');
+          }
+        });
         return;
       }
 
@@ -2472,6 +3024,72 @@
       }
 
       // ================= SETTINGS EVENTS =================
+      const setTabBtn = e.target.closest('[data-set-tab]');
+      if (setTabBtn) {
+        settingsTab = setTabBtn.dataset.setTab;
+        if (settingsTab === 'printer') {
+          refreshInstalledPrinters().then(() => renderSettingsStage());
+        } else {
+          renderSettingsStage();
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-printer-refresh]')) {
+        refreshInstalledPrinters().then((list) => {
+          renderSettingsStage();
+          showToast(`${list.length} yazıcı bulundu.`);
+        });
+        return;
+      }
+
+      const pBoolBtn = e.target.closest('[data-pbool]');
+      if (pBoolBtn) {
+        updatePrinterSetting({ [pBoolBtn.dataset.pbool]: pBoolBtn.dataset.val === 'true' });
+        renderSettingsStage();
+        return;
+      }
+
+      const pNumBtn = e.target.closest('[data-pnum]');
+      if (pNumBtn) {
+        updatePrinterSetting({ [pNumBtn.dataset.pnum]: Number(pNumBtn.dataset.val) });
+        renderSettingsStage();
+        return;
+      }
+
+      const pStrBtn = e.target.closest('[data-pstr]');
+      if (pStrBtn) {
+        updatePrinterSetting({ [pStrBtn.dataset.pstr]: pStrBtn.dataset.val });
+        renderSettingsStage();
+        return;
+      }
+
+      const prevTypeBtn = e.target.closest('[data-preview-type]');
+      if (prevTypeBtn) {
+        previewAsExtra = prevTypeBtn.dataset.previewType === 'extra';
+        renderSettingsStage();
+        return;
+      }
+
+      if (e.target.closest('[data-printer-test]')) {
+        const testPayload = {
+          table: 5,
+          ticketNo: 1,
+          serviceType: 'Masada',
+          tableNote: 'Test Yazdırma',
+          isExtra: previewAsExtra,
+          items: [
+            { name: 'Ahla', variant: '', price: 396, qty: 1, note: '' },
+            { name: 'Latte', variant: '', price: 187, qty: 2, note: 'Az sütlü, sıcak' }
+          ]
+        };
+        printOrderSlip(testPayload, { copies: 1 }).then((res) => {
+          if (res && res.ok) showToast('Test fişi yazıcıya gönderildi!');
+          else showToast('Yazdırılamadı: Yazıcının bağlı ve açık olduğundan emin olun.');
+        });
+        return;
+      }
+
       const setThemeBtn = e.target.closest('[data-set-theme]');
       if (setThemeBtn) {
         state.theme = setThemeBtn.dataset.setTheme;
@@ -2697,6 +3315,38 @@
       } else if (e.target.matches('[data-draft-vprice]') && menuDraft) {
         const idx = Number(e.target.dataset.draftVprice);
         if (menuDraft.variants[idx]) menuDraft.variants[idx].price = e.target.value;
+      } else if (e.target.matches('[data-ptext]')) {
+        updatePrinterSetting({ [e.target.dataset.ptext]: e.target.value });
+        // Update live preview immediately without losing input focus
+        const previewHost = $('liveReceiptPreview');
+        if (previewHost) {
+          const p = getPrinterSettings();
+          const samplePayload = previewAsExtra
+            ? {
+                table: 5,
+                ticketNo: 14,
+                serviceType: 'Masada',
+                tableNote: 'Cam kenarı',
+                isExtra: true,
+                items: [
+                  { name: 'Latte', variant: '', price: 187, qty: 1, note: 'Yulaf sütlü' },
+                  { name: 'Brownie', variant: '', price: 363, qty: 1, note: 'Sıcak servis' }
+                ]
+              }
+            : {
+                table: 5,
+                ticketNo: 14,
+                serviceType: 'Masada',
+                tableNote: 'Cam kenarı',
+                isExtra: false,
+                items: [
+                  { name: 'Ahla', variant: '', price: 396, qty: 1, note: '' },
+                  { name: 'Latte', variant: '', price: 187, qty: 2, note: 'Az sütlü, ekstra sıcak' },
+                  { name: 'Kruvasan', variant: 'Meyveli & Çikolatalı', price: 418, qty: 1, note: '' }
+                ]
+              };
+          previewHost.innerHTML = buildOrderReceiptInnerHtml(samplePayload, p);
+        }
       } else if (e.target.matches('[data-setting-text]')) {
         const key = e.target.dataset.settingText;
         state.settings = { ...getSettings(), [key]: e.target.value };
@@ -2725,6 +3375,14 @@
             }
           }
         }
+      }
+    });
+
+    // Printer dropdown selection change
+    document.addEventListener('change', (e) => {
+      if (e.target.matches('[data-printer-select]')) {
+        updatePrinterSetting({ printerName: e.target.value });
+        showToast(e.target.value ? `Yazıcı seçildi: ${e.target.value}` : 'Varsayılan Windows yazıcısı seçildi.');
       }
     });
 

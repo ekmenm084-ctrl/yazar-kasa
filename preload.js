@@ -11,5 +11,7 @@ contextBridge.exposeInMainWorld('kasaAPI', {
   pickImage: () => ipcRenderer.invoke('dialog:pickImage'),
   saveCsv: (payload) => ipcRenderer.invoke('dialog:saveCsv', payload),
   exportBackup: (payload) => ipcRenderer.invoke('dialog:exportBackup', payload),
-  importBackup: () => ipcRenderer.invoke('dialog:importBackup')
+  importBackup: () => ipcRenderer.invoke('dialog:importBackup'),
+  listPrinters: () => ipcRenderer.invoke('printer:list'),
+  printReceipt: (payload) => ipcRenderer.invoke('printer:printHtml', payload)
 });
