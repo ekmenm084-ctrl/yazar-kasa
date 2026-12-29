@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 
 const DATA_FILE = () => path.join(app.getPath('userData'), 'kasa-data.json');
 
@@ -80,6 +81,33 @@ ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
   dataPath: DATA_FILE()
 }));
+
+ipcMain.handle('dialog:pickImage', async () => {
+  if (!mainWindow) return { canceled: true };
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Ürün Fotoğrafı Seç',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Görseller', extensions: ['jpg', 'jpeg', 'png', 'webp'] }
+    ]
+  });
+  if (result.canceled || !result.filePaths || !result.filePaths.length) {
+    return { canceled: true };
+  }
+  try {
+    const srcPath = result.filePaths[0];
+    const ext = path.extname(srcPath).toLowerCase() || '.jpg';
+    const imgDir = path.join(app.getPath('userData'), 'menu-images');
+    if (!fs.existsSync(imgDir)) fs.mkdirSync(imgDir, { recursive: true });
+    const fileName = `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${ext}`;
+    const destPath = path.join(imgDir, fileName);
+    fs.copyFileSync(srcPath, destPath);
+    return { canceled: false, url: pathToFileURL(destPath).href };
+  } catch (err) {
+    console.error('Görsel kopyalama hatasi:', err);
+    return { canceled: true, error: err.message };
+  }
+});
 
 app.whenReady().then(() => {
   createWindow();

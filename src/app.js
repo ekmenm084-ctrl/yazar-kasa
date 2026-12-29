@@ -10,7 +10,9 @@
     theme: 'light',
     nextTicketNo: 1,
     activeTable: 1,
-    tables: {}, // { [tableNo]: { ticketNo, serviceType: 'Masada'|'Gel-Al', openedAt, items: [{ key, id, name, variant, price, qty, note }] } }
+    categories: null, // populated from window.MENU_CATEGORIES on first boot
+    menu: null, // populated from window.DEFAULT_MENU_ITEMS on first boot
+    tables: {}, // { [tableNo]: { ticketNo, serviceType: 'Masada'|'Gel-Al', note, openedAt, items: [...] } }
     sales: [],
     days: []
   };
@@ -22,6 +24,13 @@
   let tablesFilter = 'all'; // all | open | empty
   let tablesSearch = '';
   let selectedTableInGrid = 1;
+  let menuFilterCat = 'all';
+  let menuFilterStock = 'all'; // all | active | soldout
+  let menuSearch = '';
+  let menuDraft = null; // null = new product form, or draft object { mode: 'new'|'edit', id, name, price, desc, kcal, img, categories, available, variants }
+  let menuDeleteConfirmId = null;
+  let catDeleteConfirmId = null;
+  let newCatIcon = 'sparkle';
   let editingNoteKey = null;
   let payConfirmMethod = null;
   let clearConfirm = false;
@@ -140,6 +149,76 @@
   }
 
   // =========================================================================
+  // MENU DATA ACCESSORS (Backed by persisted state)
+  // =========================================================================
+  function getCategories() {
+    return Array.isArray(state.categories) && state.categories.length
+      ? state.categories
+      : window.MENU_CATEGORIES;
+  }
+
+  function getMenuItems() {
+    return Array.isArray(state.menu) ? state.menu : window.DEFAULT_MENU_ITEMS;
+  }
+
+  function getCategoryName(catId) {
+    const found = getCategories().find((c) => c.id === catId);
+    return found ? found.name : catId;
+  }
+
+  function getPriceLabel(item) {
+    if (item.variants && item.variants.length) {
+      const prices = item.variants.map((v) => Number(v.price)).filter((p) => p > 0);
+      if (prices.length) {
+        const min = Math.min(...prices);
+        const max = Math.max(...prices);
+        return min === max ? formatTL(min) : `${min.toLocaleString('tr-TR')} – ${max.toLocaleString('tr-TR')} ₺`;
+      }
+    }
+    return formatTL(item.price);
+  }
+
+  const EMBLEM_PLACEHOLDER = `<div class="product-thumb-placeholder"><svg width="26" height="34" viewBox="0 0 34 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M14 46C-2 32-2 16 14 2C30 16 30 32 21 44M21 2C35 14 35 32 25 42M14 13C7 22 7 30 12 36"/></svg></div>`;
+
+  function createEmptyDraft() {
+    const cats = getCategories().filter((c) => c.id !== 'all');
+    const defaultCat = menuFilterCat !== 'all' ? menuFilterCat : cats[0] ? cats[0].id : 'ahla-special';
+    return {
+      mode: 'new',
+      id: '',
+      name: '',
+      price: '',
+      desc: '',
+      kcal: '',
+      img: '',
+      categories: [defaultCat],
+      available: true,
+      variants: []
+    };
+  }
+
+  function createDraftFromItem(item) {
+    return {
+      mode: 'edit',
+      id: item.id,
+      name: item.name || '',
+      price: item.price || '',
+      desc: item.desc || '',
+      kcal: item.kcal || '',
+      img: item.img || '',
+      categories: Array.isArray(item.categories) ? [...item.categories] : [],
+      available: item.available !== false,
+      variants: Array.isArray(item.variants) ? item.variants.map((v) => ({ ...v })) : []
+    };
+  }
+
+  function slugifyTR(str) {
+    return normalizeTR(str)
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'urun';
+  }
+
+  // =========================================================================
   // PERSISTENCE (Local JSON via Electron IPC, with localStorage fallback)
   // =========================================================================
   async function loadState() {
@@ -156,6 +235,17 @@
       }
     } catch (err) {
       console.error('Durum yüklenemedi:', err);
+    }
+
+    // Seed categories & menu into state on first launch so edits persist cleanly
+    if (!Array.isArray(state.categories) || !state.categories.length) {
+      state.categories = structuredClone(window.MENU_CATEGORIES);
+    }
+    if (!Array.isArray(state.menu)) {
+      state.menu = structuredClone(window.DEFAULT_MENU_ITEMS).map((item) => ({
+        available: true,
+        ...item
+      }));
     }
   }
 
@@ -230,34 +320,36 @@
   }
 
   function countForCategory(catId) {
-    if (catId === 'all') return window.DEFAULT_MENU_ITEMS.length;
-    return window.DEFAULT_MENU_ITEMS.filter((item) => item.categories.includes(catId)).length;
+    const items = getMenuItems();
+    if (catId === 'all') return items.length;
+    return items.filter((item) => item.categories.includes(catId)).length;
   }
 
   function renderCategories() {
-    $('catTotalBadge').textContent = window.DEFAULT_MENU_ITEMS.length;
-    $('categoriesList').innerHTML = window.MENU_CATEGORIES.map((cat) => {
-      const count = countForCategory(cat.id);
-      const isActive = activeCategory === cat.id;
-      return `
-        <button type="button" class="cat-pill ${isActive ? 'active' : ''}" data-cat="${cat.id}">
-          <span class="cat-icon-circle">${CAT_ICONS[cat.icon] || CAT_ICONS.grid}</span>
-          <span class="cat-name">${esc(cat.name)}</span>
-          <span class="cat-count">${count}</span>
-        </button>`;
-    }).join('');
+    const cats = getCategories();
+    if (!cats.some((c) => c.id === activeCategory)) activeCategory = 'all';
+    $('catTotalBadge').textContent = getMenuItems().length;
+    $('categoriesList').innerHTML = cats
+      .map((cat) => {
+        const count = countForCategory(cat.id);
+        const isActive = activeCategory === cat.id;
+        return `
+          <button type="button" class="cat-pill ${isActive ? 'active' : ''}" data-cat="${cat.id}">
+            <span class="cat-icon-circle">${CAT_ICONS[cat.icon] || CAT_ICONS.grid}</span>
+            <span class="cat-name">${esc(cat.name)}</span>
+            <span class="cat-count">${count}</span>
+          </button>`;
+      })
+      .join('');
   }
 
   function getFilteredItems() {
     const q = normalizeTR(searchQuery.trim());
-    return window.DEFAULT_MENU_ITEMS.filter((item) => {
+    return getMenuItems().filter((item) => {
       const matchCat = activeCategory === 'all' || item.categories.includes(activeCategory);
       if (!matchCat) return false;
       if (!q) return true;
-      return (
-        normalizeTR(item.name).includes(q) ||
-        normalizeTR(item.desc).includes(q)
-      );
+      return normalizeTR(item.name).includes(q) || normalizeTR(item.desc).includes(q);
     });
   }
 
@@ -271,7 +363,7 @@
 
   function renderCatalog() {
     const items = getFilteredItems();
-    const catObj = window.MENU_CATEGORIES.find((c) => c.id === activeCategory);
+    const catObj = getCategories().find((c) => c.id === activeCategory);
     $('activeCategoryTitle').textContent = searchQuery.trim()
       ? `"${searchQuery.trim()}" için sonuçlar`
       : catObj
@@ -291,20 +383,25 @@
     $('productsGrid').innerHTML = items
       .map((item) => {
         const qty = getItemQtyInActiveTicket(item.id);
-        const priceLabel = item.priceRange || formatTL(item.price);
+        const soldOut = item.available === false;
+        const priceLabel = getPriceLabel(item);
+        const thumbHtml = item.img
+          ? `<img class="product-thumb" src="${esc(item.img)}" alt="${esc(item.name)}" loading="lazy">`
+          : EMBLEM_PLACEHOLDER;
         return `
-          <article class="product-card ${qty > 0 ? 'in-cart' : ''}" data-add-id="${item.id}">
+          <article class="product-card ${qty > 0 ? 'in-cart' : ''} ${soldOut ? 'sold-out' : ''}" data-add-id="${item.id}">
             <div class="product-thumb-wrap">
-              <img class="product-thumb" src="${item.img}" alt="${esc(item.name)}" loading="lazy">
+              ${thumbHtml}
+              ${soldOut ? `<span class="product-sold-badge">Tükendi</span>` : ''}
               ${qty > 0 ? `<span class="product-qty-badge">${qty}</span>` : ''}
             </div>
             <div class="product-body">
               <h3 class="product-name">${esc(item.name)}</h3>
-              <p class="product-desc">${esc(item.desc)}</p>
+              <p class="product-desc">${esc(item.desc || '')}</p>
               <div class="product-foot">
                 <span class="product-price">${priceLabel}</span>
-                <button type="button" class="product-view-btn" data-detail-id="${item.id}">
-                  ${item.variants ? 'Seç' : 'Detay'}
+                <button type="button" class="product-view-btn" data-detail-id="${item.id}" ${soldOut ? 'disabled' : ''}>
+                  ${item.variants && item.variants.length ? 'Seç' : 'Detay'}
                 </button>
               </div>
             </div>
@@ -575,21 +672,348 @@
     `;
   }
 
+  // =========================================================================
+  // MENÜ YÖNETİMİ EKRANI RENDERING
+  // =========================================================================
+  function renderMenuStage() {
+    const allItems = getMenuItems();
+    const cats = getCategories();
+    const realCats = cats.filter((c) => c.id !== 'all');
+    if (!cats.some((c) => c.id === menuFilterCat)) menuFilterCat = 'all';
+    if (!menuDraft) menuDraft = createEmptyDraft();
+
+    const activeCount = allItems.filter((i) => i.available !== false).length;
+    const soldOutCount = allItems.length - activeCount;
+
+    const q = normalizeTR(menuSearch.trim());
+    const filtered = allItems.filter((item) => {
+      if (menuFilterCat !== 'all' && !item.categories.includes(menuFilterCat)) return false;
+      if (menuFilterStock === 'active' && item.available === false) return false;
+      if (menuFilterStock === 'soldout' && item.available !== false) return false;
+      if (q) {
+        const hay = normalizeTR(`${item.name} ${item.desc || ''}`);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const catChipsHtml = cats
+      .map(
+        (c) => `
+        <button type="button" class="menu-cat-chip ${menuFilterCat === c.id ? 'active' : ''}" data-mcat="${c.id}">
+          ${esc(c.name)} (${countForCategory(c.id)})
+        </button>`
+      )
+      .join('');
+
+    const rowsHtml = filtered.length
+      ? filtered
+          .map((item) => {
+            const isSelected = menuDraft && menuDraft.mode === 'edit' && menuDraft.id === item.id;
+            const soldOut = item.available === false;
+            const isConfirmDel = menuDeleteConfirmId === item.id;
+            const thumb = item.img
+              ? `<img src="${esc(item.img)}" alt="${esc(item.name)}" loading="lazy">`
+              : `<svg width="20" height="26" viewBox="0 0 34 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M14 46C-2 32-2 16 14 2C30 16 30 32 21 44M21 2C35 14 35 32 25 42M14 13C7 22 7 30 12 36"/></svg>`;
+            const catTags = (item.categories || [])
+              .map((cid) => `<span class="menu-row-cat-tag">${esc(getCategoryName(cid))}</span>`)
+              .join('');
+
+            return `
+              <div class="menu-row ${isSelected ? 'selected' : ''} ${soldOut ? 'sold-out' : ''}" data-menu-edit="${item.id}">
+                <div class="menu-row-thumb">${thumb}</div>
+                <div class="menu-row-info">
+                  <div class="menu-row-title-line">
+                    <span class="menu-row-name">${esc(item.name)}</span>
+                    ${catTags}
+                  </div>
+                  <div class="menu-row-desc">${esc(item.desc || 'Açıklama yok')}</div>
+                </div>
+                <div class="menu-row-right">
+                  <span class="menu-row-price">${getPriceLabel(item)}</span>
+                  <button
+                    type="button"
+                    class="stock-toggle-btn ${soldOut ? 'sold-out' : 'active-stock'}"
+                    data-menu-toggle-stock="${item.id}"
+                    title="Satış durumunu değiştir"
+                  >
+                    ${soldOut ? 'Tükendi' : 'Satışta'}
+                  </button>
+                  <button
+                    type="button"
+                    class="row-delete-btn ${isConfirmDel ? 'confirming' : ''}"
+                    data-menu-delete="${item.id}"
+                  >
+                    ${isConfirmDel ? 'Emin misin?' : 'Sil'}
+                  </button>
+                </div>
+              </div>`;
+          })
+          .join('')
+      : `<div class="empty-catalog">
+           <strong>Bu filtrede ürün bulunamadı</strong>
+           <span>Aramayı temizleyin veya sağdaki panelden yeni ürün ekleyin.</span>
+         </div>`;
+
+    // Editor right panel
+    const d = menuDraft;
+    const isEdit = d.mode === 'edit';
+    const previewHtml = d.img
+      ? `<img src="${esc(d.img)}" alt="Önizleme">`
+      : `<svg width="22" height="28" viewBox="0 0 34 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M14 46C-2 32-2 16 14 2C30 16 30 32 21 44M21 2C35 14 35 32 25 42M14 13C7 22 7 30 12 36"/></svg>`;
+
+    const catPickerHtml = realCats
+      .map((c) => {
+        const picked = d.categories.includes(c.id);
+        return `<button type="button" class="cat-select-pill ${picked ? 'picked' : ''}" data-draft-cat="${c.id}">${esc(c.name)}</button>`;
+      })
+      .join('');
+
+    const variantsHtml = (d.variants || [])
+      .map(
+        (v, idx) => `
+        <div class="variant-editor-row">
+          <input type="text" class="form-input" data-draft-vlabel="${idx}" value="${esc(v.label || '')}" placeholder="Seçenek (ör. Sade)">
+          <input type="number" min="1" class="form-input" data-draft-vprice="${idx}" value="${esc(v.price || '')}" placeholder="₺">
+          <button type="button" class="icon-remove-btn" data-draft-vdel="${idx}" title="Seçeneği kaldır">×</button>
+        </div>`
+      )
+      .join('');
+
+    $('menuStage').innerHTML = `
+      <div class="menu-main-panel">
+        <div class="tables-toolbar">
+          <div class="tables-title-block">
+            <h2>Menü Yönetimi</h2>
+            <small>Yeni ürün ekleyin, fiyat ve açıklamaları düzenleyin veya tükenen ürünleri tek tıkla kapatın.</small>
+          </div>
+          <div class="tables-kpi-row">
+            <div class="kpi-pill accent">
+              <span>Toplam Ürün</span>
+              <strong>${allItems.length}</strong>
+            </div>
+            <div class="kpi-pill">
+              <span>Satışta</span>
+              <strong>${activeCount}</strong>
+            </div>
+            <div class="kpi-pill">
+              <span>Tükendi</span>
+              <strong>${soldOutCount}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="tables-controls">
+          <div class="filter-tabs">
+            <button type="button" class="filter-tab ${menuFilterStock === 'all' ? 'active' : ''}" data-mstock="all">Tümü (${allItems.length})</button>
+            <button type="button" class="filter-tab ${menuFilterStock === 'active' ? 'active' : ''}" data-mstock="active">Satışta (${activeCount})</button>
+            <button type="button" class="filter-tab ${menuFilterStock === 'soldout' ? 'active' : ''}" data-mstock="soldout">Tükendi (${soldOutCount})</button>
+          </div>
+          <div class="menu-header-actions">
+            <div class="tables-search-wrap" style="width:210px;">
+              <svg class="tables-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input type="text" id="menuSearchInput" class="tables-search-input" value="${esc(menuSearch)}" placeholder="Ürün ara...">
+            </div>
+            <button type="button" class="pill-btn" data-open-cat-mgr>Kategoriler</button>
+            <button type="button" class="accent-action-btn" data-menu-new>+ Yeni Ürün</button>
+          </div>
+        </div>
+
+        <div class="menu-cat-strip">${catChipsHtml}</div>
+        <div class="menu-list">${rowsHtml}</div>
+      </div>
+
+      <aside class="menu-editor-card">
+        <div class="table-detail-head">
+          <div>
+            <h3>${isEdit ? 'Ürünü Düzenle' : 'Yeni Ürün Ekle'}</h3>
+            <div class="table-detail-sub">${isEdit ? esc(d.name || 'Seçili ürün') : 'Bilgileri doldurup kaydedin'}</div>
+          </div>
+          ${isEdit ? `<button type="button" class="mini-pill-btn" data-menu-new>+ Yeni</button>` : `<span class="ticket-status-badge open">YENİ</span>`}
+        </div>
+
+        <form class="menu-editor-form" id="menuEditorForm">
+          <div class="photo-picker-box">
+            <div class="photo-preview">${previewHtml}</div>
+            <div class="photo-picker-actions">
+              <span style="font-size:12px;font-weight:700;color:var(--ink-muted);">Ürün Fotoğrafı</span>
+              <div class="photo-picker-btns">
+                <button type="button" class="mini-pill-btn" data-pick-photo>Fotoğraf Seç</button>
+                ${d.img ? `<button type="button" class="mini-pill-btn" data-clear-photo>Kaldır</button>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="draftName">Ürün Adı *</label>
+            <input type="text" id="draftName" class="form-input" data-draft-field="name" value="${esc(d.name)}" placeholder="Örn: San Sebastian Cheesecake" required>
+          </div>
+
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="draftPrice">Fiyat (₺) *</label>
+              <input type="number" id="draftPrice" min="1" step="1" class="form-input" data-draft-field="price" value="${esc(d.price)}" placeholder="Örn: 240">
+            </div>
+            <div class="form-field">
+              <label for="draftKcal">Kalori (Opsiyonel)</label>
+              <input type="text" id="draftKcal" class="form-input" data-draft-field="kcal" value="${esc(d.kcal)}" placeholder="≈ 350 kcal">
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label>Kategoriler * (Birden fazla seçilebilir)</label>
+            <div class="cat-select-grid">${catPickerHtml}</div>
+          </div>
+
+          <div class="form-field">
+            <label for="draftDesc">Açıklama</label>
+            <textarea id="draftDesc" class="form-textarea" data-draft-field="desc" placeholder="İçindekiler veya kısa sunum açıklaması...">${esc(d.desc)}</textarea>
+          </div>
+
+          <div class="form-field">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <label>Seçenekler / Varyantlar (Opsiyonel)</label>
+              <button type="button" class="mini-pill-btn" data-draft-vadd>+ Seçenek</button>
+            </div>
+            <div class="variant-editor-list">${variantsHtml}</div>
+          </div>
+
+          <div class="form-field" style="flex-direction:row;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);">
+            <span style="font-size:13px;font-weight:700;">Kasa Satış Durumu</span>
+            <button type="button" class="stock-toggle-btn ${d.available ? 'active-stock' : 'sold-out'}" data-draft-toggle-avail>
+              ${d.available ? 'Satışta' : 'Tükendi'}
+            </button>
+          </div>
+        </form>
+
+        <div class="menu-editor-footer">
+          <button type="button" class="primary-action-btn" style="margin-top:0;" data-draft-save>
+            ${isEdit ? 'Değişiklikleri Kaydet' : 'Ürünü Menüye Ekle'}
+          </button>
+        </div>
+      </aside>
+    `;
+  }
+
+  function saveMenuDraft() {
+    if (!menuDraft) return;
+    const name = String(menuDraft.name || '').trim();
+    if (!name) {
+      showToast('Lütfen ürün adı girin.');
+      return;
+    }
+
+    const cleanVariants = (menuDraft.variants || [])
+      .map((v) => ({ label: String(v.label || '').trim(), price: Number(v.price) }))
+      .filter((v) => v.label && v.price > 0);
+
+    let price = Number(menuDraft.price);
+    if (!(price > 0)) {
+      if (cleanVariants.length) {
+        price = Math.min(...cleanVariants.map((v) => v.price));
+      } else {
+        showToast('Lütfen geçerli bir fiyat girin.');
+        return;
+      }
+    }
+
+    if (!menuDraft.categories || !menuDraft.categories.length) {
+      showToast('En az bir kategori seçmelisiniz.');
+      return;
+    }
+
+    const items = getMenuItems();
+    const record = {
+      id: menuDraft.mode === 'edit' ? menuDraft.id : `${slugifyTR(name)}-${Date.now().toString(36).slice(-4)}`,
+      name,
+      price,
+      categories: [...menuDraft.categories],
+      desc: String(menuDraft.desc || '').trim(),
+      kcal: String(menuDraft.kcal || '').trim(),
+      img: menuDraft.img || '',
+      available: menuDraft.available !== false
+    };
+    if (cleanVariants.length) record.variants = cleanVariants;
+
+    if (menuDraft.mode === 'edit') {
+      const idx = items.findIndex((x) => x.id === record.id);
+      if (idx !== -1) items[idx] = record;
+      showToast(`"${record.name}" güncellendi.`);
+      menuDraft = createDraftFromItem(record);
+    } else {
+      items.unshift(record);
+      showToast(`"${record.name}" menüye eklendi.`);
+      menuDraft = createEmptyDraft();
+    }
+
+    state.menu = items;
+    persistState();
+    renderMenuStage();
+  }
+
+  function openCategoryManagerModal() {
+    const realCats = getCategories().filter((c) => c.id !== 'all');
+    const iconKeys = Object.keys(CAT_ICONS).filter((k) => k !== 'grid');
+
+    openModal(`
+      <div class="modal-head">
+        <h3>Kategorileri Yönet</h3>
+        <button type="button" class="modal-close" data-close-modal>×</button>
+      </div>
+      <div class="cat-mgr-list">
+        ${realCats
+          .map((c) => {
+            const cnt = countForCategory(c.id);
+            const confirming = catDeleteConfirmId === c.id;
+            return `
+              <div class="cat-mgr-row">
+                <span class="cat-icon-circle">${CAT_ICONS[c.icon] || CAT_ICONS.sparkle}</span>
+                <span class="cat-mgr-name">${esc(c.name)}</span>
+                <span style="font-size:12px;color:var(--ink-muted);font-weight:700;">${cnt} ürün</span>
+                <button type="button" class="row-delete-btn ${confirming ? 'confirming' : ''}" data-cat-delete="${c.id}">
+                  ${confirming ? 'Emin misin?' : 'Sil'}
+                </button>
+              </div>`;
+          })
+          .join('')}
+      </div>
+      <div class="cat-mgr-add-form">
+        <input type="text" id="newCatNameInput" class="form-input" placeholder="Yeni kategori adı (ör. Kahvaltı)">
+        <button type="button" class="accent-action-btn" data-cat-add style="white-space:nowrap;">+ Ekle</button>
+      </div>
+      <div class="icon-picker-row">
+        ${iconKeys
+          .map(
+            (k) => `<button type="button" class="icon-pick-btn ${newCatIcon === k ? 'picked' : ''}" data-pick-caticon="${k}" title="${k}">${CAT_ICONS[k]}</button>`
+          )
+          .join('')}
+      </div>
+    `);
+  }
+
   function renderStageVisibility() {
     const isPos = activeNav === 'pos';
     const isTables = activeNav === 'tables';
+    const isMenu = activeNav === 'menu';
     $('mainStage').classList.toggle('hidden', !isPos);
     $('tablesStage').classList.toggle('hidden', !isTables);
-    $('comingStage').classList.toggle('hidden', isPos || isTables);
+    $('menuStage').classList.toggle('hidden', !isMenu);
+    $('comingStage').classList.toggle('hidden', isPos || isTables || isMenu);
 
     if (isTables) {
       renderTablesStage();
       return;
     }
 
+    if (isMenu) {
+      renderMenuStage();
+      return;
+    }
+
     if (!isPos) {
       const titles = {
-        menu: ['Menü Yönetimi', 'Yeni ürün ekleme, fiyat güncelleme ve kategori düzenleme ekranı sıradaki adımlarda eklenecek.'],
         eod: ['Gün Sonu Raporu', 'Nakit/Kart dağılımı, satılan ürün özetleri ve gün kapatma arşivi sıradaki adımlarda eklenecek.'],
         settings: ['Uygulama Ayarları', 'Masa sayısı, yedekleme ve kasa tercihleri sıradaki adımlarda eklenecek.']
       };
@@ -802,15 +1226,18 @@
   }
 
   function openVariantOrDetailModal(item) {
+    const imgHtml = item.img
+      ? `<img class="detail-img" src="${esc(item.img)}" alt="${esc(item.name)}">`
+      : '';
     if (item.variants && item.variants.length) {
       openModal(`
         <div class="modal-head">
           <h3>${esc(item.name)} — Seçenek</h3>
           <button type="button" class="modal-close" data-close-modal>×</button>
         </div>
-        <img class="detail-img" src="${item.img}" alt="${esc(item.name)}">
-        <p class="detail-desc">${esc(item.desc)}</p>
-        <span class="detail-kcal">${esc(item.kcal || '')}</span>
+        ${imgHtml}
+        <p class="detail-desc">${esc(item.desc || '')}</p>
+        ${item.kcal ? `<span class="detail-kcal">${esc(item.kcal)}</span>` : ''}
         <div class="variant-list">
           ${item.variants
             .map(
@@ -831,8 +1258,8 @@
         <h3>${esc(item.name)}</h3>
         <button type="button" class="modal-close" data-close-modal>×</button>
       </div>
-      <img class="detail-img" src="${item.img}" alt="${esc(item.name)}">
-      <p class="detail-desc">${esc(item.desc)}</p>
+      ${imgHtml}
+      <p class="detail-desc">${esc(item.desc || '')}</p>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
         <span class="detail-kcal" style="margin:0;">${esc(item.kcal || '')}</span>
         <strong style="font-size:22px;color:var(--accent);">${formatTL(item.price)}</strong>
@@ -1075,16 +1502,20 @@
       // Product detail / variant button (must check before card click)
       const detailBtn = e.target.closest('[data-detail-id]');
       if (detailBtn) {
-        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === detailBtn.dataset.detailId);
-        if (item) openVariantOrDetailModal(item);
+        const item = getMenuItems().find((x) => x.id === detailBtn.dataset.detailId);
+        if (item && item.available !== false) openVariantOrDetailModal(item);
         return;
       }
 
       // Product card click -> instant add (or variant modal if variants exist)
       const card = e.target.closest('[data-add-id]');
       if (card) {
-        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === card.dataset.addId);
+        const item = getMenuItems().find((x) => x.id === card.dataset.addId);
         if (!item) return;
+        if (item.available === false) {
+          showToast(`"${item.name}" şu an tükendi olarak işaretli.`);
+          return;
+        }
         if (item.variants && item.variants.length) {
           openVariantOrDetailModal(item);
         } else {
@@ -1096,7 +1527,7 @@
       // Variant pick inside modal
       const variantBtn = e.target.closest('[data-pick-variant]');
       if (variantBtn) {
-        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === variantBtn.dataset.pickVariant);
+        const item = getMenuItems().find((x) => x.id === variantBtn.dataset.pickVariant);
         const idx = Number(variantBtn.dataset.variantIdx);
         if (item && item.variants && item.variants[idx]) {
           addProductToTicket(item, item.variants[idx]);
@@ -1108,12 +1539,204 @@
       // Add from detail modal
       const detailAddBtn = e.target.closest('[data-detail-add]');
       if (detailAddBtn) {
-        const item = window.DEFAULT_MENU_ITEMS.find((x) => x.id === detailAddBtn.dataset.detailAdd);
+        const item = getMenuItems().find((x) => x.id === detailAddBtn.dataset.detailAdd);
         const noteEl = $('detailNoteInput');
         if (item) {
           addProductToTicket(item, null, noteEl ? noteEl.value.trim() : '');
           closeModal();
         }
+        return;
+      }
+
+      // ================= MENU MANAGEMENT EVENTS =================
+      const mCat = e.target.closest('[data-mcat]');
+      if (mCat) {
+        menuFilterCat = mCat.dataset.mcat;
+        renderMenuStage();
+        return;
+      }
+
+      const mStock = e.target.closest('[data-mstock]');
+      if (mStock) {
+        menuFilterStock = mStock.dataset.mstock;
+        renderMenuStage();
+        return;
+      }
+
+      const menuNewBtn = e.target.closest('[data-menu-new]');
+      if (menuNewBtn) {
+        menuDraft = createEmptyDraft();
+        menuDeleteConfirmId = null;
+        renderMenuStage();
+        $('draftName')?.focus();
+        return;
+      }
+
+      const stockToggle = e.target.closest('[data-menu-toggle-stock]');
+      if (stockToggle) {
+        const id = stockToggle.dataset.menuToggleStock;
+        const item = getMenuItems().find((x) => x.id === id);
+        if (item) {
+          item.available = item.available === false;
+          if (menuDraft && menuDraft.mode === 'edit' && menuDraft.id === id) {
+            menuDraft.available = item.available;
+          }
+          persistState();
+          renderMenuStage();
+          showToast(`"${item.name}" → ${item.available ? 'Satışta' : 'Tükendi'}`);
+        }
+        return;
+      }
+
+      const delItemBtn = e.target.closest('[data-menu-delete]');
+      if (delItemBtn) {
+        const id = delItemBtn.dataset.menuDelete;
+        if (menuDeleteConfirmId !== id) {
+          menuDeleteConfirmId = id;
+          renderMenuStage();
+          return;
+        }
+        const items = getMenuItems();
+        const idx = items.findIndex((x) => x.id === id);
+        if (idx !== -1) {
+          const [removed] = items.splice(idx, 1);
+          state.menu = items;
+          if (menuDraft && menuDraft.id === id) menuDraft = createEmptyDraft();
+          menuDeleteConfirmId = null;
+          persistState();
+          renderMenuStage();
+          showToast(`"${removed.name}" menüden silindi.`);
+        }
+        return;
+      }
+
+      const editRow = e.target.closest('[data-menu-edit]');
+      if (editRow) {
+        const item = getMenuItems().find((x) => x.id === editRow.dataset.menuEdit);
+        if (item) {
+          menuDraft = createDraftFromItem(item);
+          menuDeleteConfirmId = null;
+          renderMenuStage();
+        }
+        return;
+      }
+
+      const draftCatBtn = e.target.closest('[data-draft-cat]');
+      if (draftCatBtn && menuDraft) {
+        const cid = draftCatBtn.dataset.draftCat;
+        const has = menuDraft.categories.includes(cid);
+        if (has) {
+          menuDraft.categories = menuDraft.categories.filter((x) => x !== cid);
+        } else {
+          menuDraft.categories.push(cid);
+        }
+        renderMenuStage();
+        return;
+      }
+
+      if (e.target.closest('[data-draft-toggle-avail]') && menuDraft) {
+        menuDraft.available = !menuDraft.available;
+        renderMenuStage();
+        return;
+      }
+
+      if (e.target.closest('[data-draft-vadd]') && menuDraft) {
+        menuDraft.variants = menuDraft.variants || [];
+        menuDraft.variants.push({ label: '', price: '' });
+        renderMenuStage();
+        return;
+      }
+
+      const vDelBtn = e.target.closest('[data-draft-vdel]');
+      if (vDelBtn && menuDraft) {
+        menuDraft.variants.splice(Number(vDelBtn.dataset.draftVdel), 1);
+        renderMenuStage();
+        return;
+      }
+
+      if (e.target.closest('[data-pick-photo]') && menuDraft) {
+        if (window.kasaAPI && window.kasaAPI.pickImage) {
+          window.kasaAPI.pickImage().then((res) => {
+            if (res && !res.canceled && res.url) {
+              menuDraft.img = res.url;
+              renderMenuStage();
+              showToast('Fotoğraf seçildi.');
+            }
+          });
+        } else {
+          showToast('Fotoğraf seçici sadece masaüstü uygulamasında çalışır.');
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-clear-photo]') && menuDraft) {
+        menuDraft.img = '';
+        renderMenuStage();
+        return;
+      }
+
+      if (e.target.closest('[data-draft-save]')) {
+        saveMenuDraft();
+        return;
+      }
+
+      // Category Manager Modal events
+      if (e.target.closest('[data-open-cat-mgr]')) {
+        catDeleteConfirmId = null;
+        openCategoryManagerModal();
+        return;
+      }
+
+      const pickCatIcon = e.target.closest('[data-pick-caticon]');
+      if (pickCatIcon) {
+        newCatIcon = pickCatIcon.dataset.pickCaticon;
+        const typedName = $('newCatNameInput')?.value || '';
+        openCategoryManagerModal();
+        if ($('newCatNameInput')) $('newCatNameInput').value = typedName;
+        return;
+      }
+
+      if (e.target.closest('[data-cat-add]')) {
+        const name = ($('newCatNameInput')?.value || '').trim();
+        if (!name) {
+          showToast('Kategori adı girin.');
+          return;
+        }
+        const cats = getCategories();
+        const id = `${slugifyTR(name)}-${Date.now().toString(36).slice(-3)}`;
+        cats.push({ id, name, icon: newCatIcon });
+        state.categories = cats;
+        persistState();
+        openCategoryManagerModal();
+        renderMenuStage();
+        showToast(`"${name}" kategorisi eklendi.`);
+        return;
+      }
+
+      const delCatBtn = e.target.closest('[data-cat-delete]');
+      if (delCatBtn) {
+        const cid = delCatBtn.dataset.catDelete;
+        if (catDeleteConfirmId !== cid) {
+          catDeleteConfirmId = cid;
+          openCategoryManagerModal();
+          return;
+        }
+        const cats = getCategories();
+        const target = cats.find((c) => c.id === cid);
+        state.categories = cats.filter((c) => c.id !== cid);
+        // Remove deleted category tag from items cleanly
+        state.menu = getMenuItems().map((item) => ({
+          ...item,
+          categories: (item.categories || []).filter((x) => x !== cid)
+        }));
+        if (menuDraft) {
+          menuDraft.categories = menuDraft.categories.filter((x) => x !== cid);
+        }
+        catDeleteConfirmId = null;
+        persistState();
+        openCategoryManagerModal();
+        renderMenuStage();
+        showToast(`"${target ? target.name : cid}" kategorisi silindi.`);
         return;
       }
 
@@ -1165,7 +1788,7 @@
       }
     });
 
-    // Tables search & inline table note live updates
+    // Tables search, Menu search, Menu editor draft fields & inline table note live updates
     document.addEventListener('input', (e) => {
       if (e.target.id === 'tablesSearchInput') {
         tablesSearch = e.target.value;
@@ -1176,6 +1799,23 @@
           inp.focus();
           inp.setSelectionRange(pos, pos);
         }
+      } else if (e.target.id === 'menuSearchInput') {
+        menuSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        renderMenuStage();
+        const inp = $('menuSearchInput');
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(pos, pos);
+        }
+      } else if (e.target.matches('[data-draft-field]') && menuDraft) {
+        menuDraft[e.target.dataset.draftField] = e.target.value;
+      } else if (e.target.matches('[data-draft-vlabel]') && menuDraft) {
+        const idx = Number(e.target.dataset.draftVlabel);
+        if (menuDraft.variants[idx]) menuDraft.variants[idx].label = e.target.value;
+      } else if (e.target.matches('[data-draft-vprice]') && menuDraft) {
+        const idx = Number(e.target.dataset.draftVprice);
+        if (menuDraft.variants[idx]) menuDraft.variants[idx].price = e.target.value;
       } else if (e.target.matches('[data-table-note]')) {
         const tableNo = Number(e.target.dataset.tableNote);
         if (state.tables[tableNo]) {
@@ -1197,6 +1837,14 @@
             }
           }
         }
+      }
+    });
+
+    // Prevent native form submit reload in menu editor
+    document.addEventListener('submit', (e) => {
+      if (e.target.id === 'menuEditorForm') {
+        e.preventDefault();
+        saveMenuDraft();
       }
     });
 
