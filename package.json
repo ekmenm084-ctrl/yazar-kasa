@@ -1,15 +1,46 @@
 {
   "name": "yazar-kasa",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Windows masaustu kafe adisyon ve yazar kasa uygulamasi",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "build:portable": "electron-builder --win portable"
   },
   "dependencies": {
     "@fontsource/urbanist": "^5.2.5"
   },
   "devDependencies": {
-    "electron": "^35.1.5"
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.yazarkasa.desktop",
+    "productName": "Yazar Kasa",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "src/**/*",
+      "node_modules/@fontsource/urbanist/**/*"
+    ],
+    "win": {
+      "icon": "src/assets/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Yazar-Kasa-Portable.exe"
+    }
   }
 }

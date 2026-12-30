@@ -36,6 +36,7 @@ function createWindow() {
     minHeight: 680,
     backgroundColor: '#b89160',
     title: 'AHLA Kasa',
+    icon: path.join(__dirname, 'src', 'assets', 'icon.ico'),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
