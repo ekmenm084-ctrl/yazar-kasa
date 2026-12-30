@@ -34,6 +34,7 @@
 
   const DEFAULT_STATE = {
     theme: 'light',
+    firstUsedAt: null, // ISO timestamp of first app usage (for 30-day monthly turnover unlock)
     nextTicketNo: 1,
     activeTable: 1,
     settings: structuredClone(DEFAULT_SETTINGS),
@@ -59,7 +60,7 @@
   let menuDeleteConfirmId = null;
   let catDeleteConfirmId = null;
   let newCatIcon = 'sparkle';
-  let eodTab = 'sales'; // sales | items | categories
+  let eodTab = 'sales'; // sales | items | categories | monthly
   let eodPayFilter = 'all'; // all | Nakit | Kart
   let eodCloseNote = '';
   let eodCloseConfirm = false;
@@ -532,8 +533,16 @@
       console.error('Durum yüklenemedi:', err);
     }
 
-    // Seed categories, settings & menu into state on first launch so edits persist cleanly
+    // Seed categories, settings, firstUsedAt & menu into state on first launch so edits persist cleanly
     state.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(state.settings || {}) };
+    if (!state.firstUsedAt) {
+      const archivedDates = (state.days || [])
+        .map((d) => (d && d.closedAt ? new Date(d.closedAt).getTime() : NaN))
+        .filter((t) => Number.isFinite(t));
+      const earliest = archivedDates.length ? Math.min(...archivedDates) : Date.now();
+      state.firstUsedAt = new Date(earliest).toISOString();
+      persistState();
+    }
     if (!Array.isArray(state.categories) || !state.categories.length) {
       state.categories = structuredClone(window.MENU_CATEGORIES);
     }
@@ -1409,10 +1418,152 @@
     }
   }
 
+  // =========================================================================
+  // AYLIK CİRO HESAPLAMA (30 GÜN SONRA OTOMATİK AKTİF)
+  // =========================================================================
+  const MONTHLY_UNLOCK_DAYS = 30;
+
+  function getDayTimestamp(dayObj) {
+    if (dayObj && dayObj.closedAt) {
+      const t = new Date(dayObj.closedAt).getTime();
+      if (Number.isFinite(t)) return t;
+    }
+    const firstSale = dayObj && Array.isArray(dayObj.sales) && dayObj.sales[0];
+    if (firstSale && firstSale.closedAt) {
+      const t = new Date(firstSale.closedAt).getTime();
+      if (Number.isFinite(t)) return t;
+    }
+    return Date.now();
+  }
+
+  function getMonthlyStatus() {
+    const startIso = state.firstUsedAt || new Date().toISOString();
+    const startMs = new Date(startIso).getTime();
+    const elapsedDays = Number.isFinite(startMs)
+      ? Math.max(0, Math.floor((Date.now() - startMs) / 86400000))
+      : 0;
+    const closedDayCount = (state.days || []).length;
+    const unlocked = elapsedDays >= MONTHLY_UNLOCK_DAYS || closedDayCount >= MONTHLY_UNLOCK_DAYS;
+    const progressDays = Math.min(MONTHLY_UNLOCK_DAYS, Math.max(elapsedDays, closedDayCount));
+    const remainingDays = Math.max(0, MONTHLY_UNLOCK_DAYS - progressDays);
+    const startDateLabel = Number.isFinite(startMs)
+      ? new Date(startMs).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' })
+      : '';
+    return {
+      unlocked,
+      elapsedDays,
+      progressDays,
+      remainingDays,
+      startDateLabel,
+      progressPct: Math.min(100, Math.round((progressDays / MONTHLY_UNLOCK_DAYS) * 100))
+    };
+  }
+
+  function computeLast30DaysStats() {
+    const cutoffMs = Date.now() - MONTHLY_UNLOCK_DAYS * 86400000;
+    const combinedSales = [];
+    let daysIncluded = 0;
+
+    (state.days || []).forEach((d) => {
+      const ts = getDayTimestamp(d);
+      if (ts >= cutoffMs) {
+        daysIncluded++;
+        if (Array.isArray(d.sales)) combinedSales.push(...d.sales);
+      }
+    });
+
+    if (Array.isArray(state.sales) && state.sales.length) {
+      daysIncluded++;
+      combinedSales.push(...state.sales);
+    }
+
+    const stats = computeSalesStats(combinedSales);
+    const dailyAvg = daysIncluded ? Math.round(stats.total / daysIncluded) : 0;
+    return { ...stats, daysIncluded, dailyAvg, sales: combinedSales };
+  }
+
+  function computeMonthlyBuckets() {
+    const buckets = new Map();
+
+    const addToBucket = (ts, salesList, dayKey) => {
+      const dt = new Date(ts);
+      const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      const label = dt.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+      const capLabel = label.charAt(0).toLocaleUpperCase('tr-TR') + label.slice(1);
+      let b = buckets.get(ym);
+      if (!b) {
+        b = { ym, label: capLabel, sales: [], dayKeys: new Set() };
+        buckets.set(ym, b);
+      }
+      if (Array.isArray(salesList) && salesList.length) {
+        b.sales.push(...salesList);
+        b.dayKeys.add(dayKey);
+      }
+    };
+
+    (state.days || []).forEach((d, idx) => {
+      const ts = getDayTimestamp(d);
+      addToBucket(ts, d.sales || [], `day-${idx}`);
+    });
+
+    if (Array.isArray(state.sales) && state.sales.length) {
+      addToBucket(Date.now(), state.sales, 'today');
+    }
+
+    return [...buckets.values()]
+      .sort((a, b) => b.ym.localeCompare(a.ym))
+      .map((b) => {
+        const stats = computeSalesStats(b.sales);
+        const dayCount = b.dayKeys.size;
+        return {
+          ym: b.ym,
+          label: b.label,
+          dayCount,
+          sales: b.sales,
+          ...stats,
+          dailyAvg: dayCount ? Math.round(stats.total / dayCount) : 0
+        };
+      });
+  }
+
   function renderEodStage() {
     const stats = computeSalesStats(state.sales);
     const cashPct = stats.total ? Math.round((stats.cash / stats.total) * 100) : 0;
     const cardPct = stats.total ? 100 - cashPct : 0;
+
+    const monthlyStatus = getMonthlyStatus();
+    if (!monthlyStatus.unlocked && eodTab === 'monthly') eodTab = 'sales';
+    const last30 = monthlyStatus.unlocked ? computeLast30DaysStats() : null;
+    const monthBuckets = monthlyStatus.unlocked ? computeMonthlyBuckets() : [];
+
+    const monthlyBannerHtml = monthlyStatus.unlocked
+      ? `<div class="monthly-banner unlocked">
+           <div class="monthly-banner-left">
+             <span class="monthly-banner-kicker">Aylık Toplam Ciro (Son 30 Gün)</span>
+             <strong class="monthly-banner-amount">${formatTL(last30.total)}</strong>
+             <span class="monthly-banner-sub">
+               Nakit ${formatTL(last30.cash)} &bull; Kart ${formatTL(last30.card)} &bull; ${last30.count} adisyon &bull; Günlük ort. ${formatTL(last30.dailyAvg)}
+             </span>
+           </div>
+           <div class="monthly-banner-right">
+             <button type="button" class="mini-pill-btn" data-eod-tab="monthly">Aylık Özet</button>
+             <button type="button" class="mini-pill-btn" data-eod-monthly-csv>Aylık CSV</button>
+           </div>
+         </div>`
+      : `<div class="monthly-banner locked">
+           <div class="monthly-banner-left">
+             <span class="monthly-banner-kicker">Aylık Ciro &bull; 30. Günde Aktif Olur</span>
+             <span class="monthly-banner-sub">
+               Kullanım başlangıcı: <b>${esc(monthlyStatus.startDateLabel)}</b> &bull; Aylık toplam cironun görünmesine <b>${monthlyStatus.remainingDays} gün</b> kaldı.
+             </span>
+           </div>
+           <div class="monthly-progress-wrap">
+             <span class="monthly-progress-label">${monthlyStatus.progressDays} / ${MONTHLY_UNLOCK_DAYS} gün</span>
+             <div class="monthly-progress-track">
+               <div class="monthly-progress-fill" style="width:${monthlyStatus.progressPct}%"></div>
+             </div>
+           </div>
+         </div>`;
 
     const openNums = Object.keys(state.tables).filter((k) => state.tables[k]?.items?.length > 0);
     const openTotal = totalOpenAmount();
@@ -1489,7 +1640,7 @@
             })
             .join('')
         : `<div class="empty-catalog"><strong>Henüz satılan ürün yok</strong><span>Ödeme alındığında ürün bazlı satış dağılımı oluşur.</span></div>`;
-    } else {
+    } else if (eodTab === 'categories') {
       const maxCat = stats.catRows.length ? stats.catRows[0].total : 1;
       bodyHtml = stats.catRows.length
         ? stats.catRows
@@ -1509,6 +1660,26 @@
             })
             .join('')
         : `<div class="empty-catalog"><strong>Kategori verisi henüz yok</strong><span>Satış yapıldıkça kategori bazlı ciro burada görünür.</span></div>`;
+    } else if (eodTab === 'monthly') {
+      bodyHtml = monthBuckets.length
+        ? monthBuckets
+            .map(
+              (m) => `
+              <div class="month-bucket-row">
+                <div>
+                  <div class="month-bucket-title">${esc(m.label)}</div>
+                  <div class="month-bucket-meta">
+                    Nakit ${formatTL(m.cash)} &bull; Kart ${formatTL(m.card)} &bull; ${m.count} adisyon &bull; ${m.dayCount} gün (Ort. ${formatTL(m.dailyAvg)}/gün)
+                  </div>
+                </div>
+                <div class="month-bucket-right">
+                  <strong class="month-bucket-total">${formatTL(m.total)}</strong>
+                  <button type="button" class="mini-pill-btn" data-month-bucket-csv="${esc(m.ym)}">CSV</button>
+                </div>
+              </div>`
+            )
+            .join('')
+        : `<div class="empty-catalog"><strong>Henüz aylık satış kaydı yok</strong><span>Gün sonu kapatıldıkça aylık toplamlar burada birikir.</span></div>`;
     }
 
     // Archive days list (newest first)
@@ -1591,6 +1762,8 @@
           </div>
         </div>
 
+        ${monthlyBannerHtml}
+
         ${openAlertHtml}
 
         <div class="tables-controls">
@@ -1598,6 +1771,11 @@
             <button type="button" class="filter-tab ${eodTab === 'sales' ? 'active' : ''}" data-eod-tab="sales">Adisyonlar (${stats.count})</button>
             <button type="button" class="filter-tab ${eodTab === 'items' ? 'active' : ''}" data-eod-tab="items">Satılan Ürünler (${stats.itemRows.length})</button>
             <button type="button" class="filter-tab ${eodTab === 'categories' ? 'active' : ''}" data-eod-tab="categories">Kategoriler (${stats.catRows.length})</button>
+            ${
+              monthlyStatus.unlocked
+                ? `<button type="button" class="filter-tab ${eodTab === 'monthly' ? 'active' : ''}" data-eod-tab="monthly">Aylık Özet (${monthBuckets.length})</button>`
+                : ''
+            }
           </div>
           ${
             eodTab === 'sales'
@@ -2991,6 +3169,22 @@
 
       if (e.target.closest('[data-eod-csv]')) {
         exportReportCsv('Bugün (Aktif Gün)', state.sales, eodCloseNote, 'gun-sonu-bugun');
+        return;
+      }
+
+      if (e.target.closest('[data-eod-monthly-csv]')) {
+        const last30 = computeLast30DaysStats();
+        exportReportCsv('Son 30 Gün Aylık Toplam', last30.sales, `Toplam ${last30.daysIncluded} gün`, 'aylik-ciro-son-30-gun');
+        return;
+      }
+
+      const monthCsvBtn = e.target.closest('[data-month-bucket-csv]');
+      if (monthCsvBtn) {
+        const ym = monthCsvBtn.dataset.monthBucketCsv;
+        const bucket = computeMonthlyBuckets().find((b) => b.ym === ym);
+        if (bucket) {
+          exportReportCsv(`${bucket.label} Aylık Rapor`, bucket.sales, `Toplam ${bucket.dayCount} gün`, `aylik-ciro-${ym}`);
+        }
         return;
       }
 
