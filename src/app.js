@@ -21,7 +21,7 @@
     fontSize: 'normal', // normal | large
     copies: 1,
     footerNote: '',
-    extraFeedLines: 3
+    extraFeedLines: 1
   };
 
   const DEFAULT_SETTINGS = {
@@ -204,8 +204,8 @@
     const totalPrice = items.reduce((a, i) => a + i.price * i.qty, 0);
 
     const logoSvg = p.showLogo
-      ? `<div class="tr-center" style="margin-bottom:4px;">
-           <svg width="26" height="36" viewBox="0 0 34 48" fill="none" stroke="#000000" stroke-width="3.8" stroke-linecap="round">
+      ? `<div class="tr-center" style="margin:0 0 3px;">
+           <svg width="24" height="32" viewBox="0 0 34 48" fill="none" stroke="#000000" stroke-width="3.8" stroke-linecap="round">
              <path d="M14 46C-2 32-2 16 14 2C30 16 30 32 21 44M21 2C35 14 35 32 25 42M14 13C7 22 7 30 12 36"/>
            </svg>
          </div>`
@@ -285,12 +285,14 @@
 <head>
 <meta charset="utf-8">
 <style>
-  @page { margin: 0; size: ${widthMm}mm auto; }
+  @page { margin: 0; }
   * { box-sizing: border-box; -webkit-font-smoothing: none !important; }
   html, body {
     margin: 0;
     padding: 0;
     width: ${widthMm}mm;
+    height: auto !important;
+    min-height: 0 !important;
     background: #ffffff;
     color: #000000;
     font-family: Arial, Helvetica, sans-serif;
@@ -298,13 +300,15 @@
   }
   .print-area {
     width: ${printMm}mm;
-    margin-left: ${leftMm}mm;
+    margin: 0 0 0 ${leftMm}mm;
+    padding: 0;
     overflow: hidden;
   }
   .thermal-receipt {
-    padding: 1.5mm 1.5mm 3mm 1mm;
+    padding: 0mm 1.5mm 2mm 1mm;
+    margin: 0;
     font-size: ${widthMm === 58 ? '11px' : '12.5px'};
-    line-height: 1.3;
+    line-height: 1.28;
     color: #000000;
     font-weight: 700;
   }

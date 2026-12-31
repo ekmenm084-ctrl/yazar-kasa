@@ -225,7 +225,8 @@ ipcMain.handle('printer:printHtml', async (_event, payload) => {
   try {
     printWin = new BrowserWindow({
       width: pxWidth,
-      height: 700,
+      height: 40,
+      useContentSize: true,
       show: false,
       webPreferences: {
         sandbox: true,
@@ -237,11 +238,14 @@ ipcMain.handle('printer:printHtml', async (_event, payload) => {
     await printWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
     await new Promise((r) => setTimeout(r, 150));
 
-    const contentHeightPx = await printWin.webContents.executeJavaScript(
-      'Math.ceil(document.documentElement.scrollHeight || document.body.scrollHeight || 300)'
-    );
-    // 1 CSS px at 96dpi ≈ 264.58 microns; add 12mm bottom feed for clean thermal auto-cut
-    const heightMicrons = Math.max(60000, Math.ceil(contentHeightPx * 264.58) + 12000);
+    const contentHeightPx = await printWin.webContents.executeJavaScript(`
+      (() => {
+        const el = document.querySelector('.print-area') || document.body;
+        return Math.ceil(el.getBoundingClientRect().height || el.scrollHeight || 180);
+      })()
+    `);
+    // 1 CSS px at 96dpi ≈ 264.58 microns; add only 4mm bottom margin for thermal cutter
+    const heightMicrons = Math.max(30000, Math.ceil(contentHeightPx * 264.58) + 4000);
 
     const printResult = await new Promise((resolve) => {
       printWin.webContents.print(
@@ -258,7 +262,7 @@ ipcMain.handle('printer:printHtml', async (_event, payload) => {
           }
         },
         (success, failureReason) => {
-          resolve({ ok: success, error: failureReason || '' });
+          resolve({ ok: success, error: failureReason || '', heightMm: Math.round(heightMicrons / 1000) });
         }
       );
     });
