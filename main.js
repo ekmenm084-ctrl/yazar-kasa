@@ -207,12 +207,19 @@ ipcMain.handle('printer:printHtml', async (_event, payload) => {
     deviceName = '',
     html = '',
     paperWidthMm = 80,
+    printWidthMm,
+    offsetLeftMm = 0,
     copies = 1,
     silent = true
   } = payload || {};
 
   const widthMm = Number(paperWidthMm) === 58 ? 58 : 80;
-  const pxWidth = widthMm === 58 ? 220 : 302;
+  const effectivePrintMm = Number(printWidthMm) > 0
+    ? Number(printWidthMm)
+    : (widthMm === 58 ? 44 : 64);
+  const leftMm = Math.max(0, Number(offsetLeftMm) || 0);
+  const totalRenderMm = Math.min(widthMm, effectivePrintMm + leftMm);
+  const pxWidth = Math.ceil(totalRenderMm * 3.78) + 8;
 
   let printWin = null;
   try {
@@ -228,13 +235,13 @@ ipcMain.handle('printer:printHtml', async (_event, payload) => {
     });
 
     await printWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 150));
 
     const contentHeightPx = await printWin.webContents.executeJavaScript(
       'Math.ceil(document.documentElement.scrollHeight || document.body.scrollHeight || 300)'
     );
-    // 1 CSS px at 96dpi ≈ 264.58 microns; add 8mm bottom margin for thermal cutter
-    const heightMicrons = Math.max(60000, Math.ceil(contentHeightPx * 264.58) + 8000);
+    // 1 CSS px at 96dpi ≈ 264.58 microns; add 12mm bottom feed for clean thermal auto-cut
+    const heightMicrons = Math.max(60000, Math.ceil(contentHeightPx * 264.58) + 12000);
 
     const printResult = await new Promise((resolve) => {
       printWin.webContents.print(
@@ -243,6 +250,7 @@ ipcMain.handle('printer:printHtml', async (_event, payload) => {
           printBackground: true,
           deviceName: deviceName || '',
           copies: Math.max(1, Math.min(3, Number(copies) || 1)),
+          scaleFactor: 100,
           margins: { marginType: 'none' },
           pageSize: {
             width: widthMm * 1000,

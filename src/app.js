@@ -9,6 +9,9 @@
   const DEFAULT_PRINTER_SETTINGS = {
     printerName: '', // '' = not selected / default Windows printer
     paperWidth: 80, // 80 | 58
+    printWidthMm: 64, // actual printable width inside thermal head (64mm for 80mm roll, 44mm for 58mm roll)
+    offsetLeftMm: 0, // optional left margin nudge in mm (0-10)
+    darkModePrint: true, // extra-bold high-contrast thermal rendering (no faded/gray text)
     autoPrintOnSave: true,
     onlyNewItems: true,
     showLogo: true,
@@ -18,7 +21,7 @@
     fontSize: 'normal', // normal | large
     copies: 1,
     footerNote: '',
-    extraFeedLines: 2
+    extraFeedLines: 3
   };
 
   const DEFAULT_SETTINGS = {
@@ -202,7 +205,7 @@
 
     const logoSvg = p.showLogo
       ? `<div class="tr-center" style="margin-bottom:4px;">
-           <svg width="24" height="34" viewBox="0 0 34 48" fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+           <svg width="26" height="36" viewBox="0 0 34 48" fill="none" stroke="#000000" stroke-width="3.8" stroke-linecap="round">
              <path d="M14 46C-2 32-2 16 14 2C30 16 30 32 21 44M21 2C35 14 35 32 25 42M14 13C7 22 7 30 12 36"/>
            </svg>
          </div>`
@@ -222,17 +225,24 @@
           <div class="tr-item">
             <div class="tr-item-row">
               <span><span class="tr-qty">${item.qty}×</span> ${esc(label)}</span>
-              ${p.showPrices ? `<span>${formatTL(item.price * item.qty)}</span>` : ''}
+              ${p.showPrices ? `<span class="tr-item-price">${formatTL(item.price * item.qty)}</span>` : ''}
             </div>
-            ${item.note ? `<div class="tr-item-note">↳ NOT: ${esc(item.note)}</div>` : ''}
+            ${item.note ? `<div class="tr-item-note">* NOT: ${esc(item.note)}</div>` : ''}
           </div>`;
       })
       .join('');
 
     const feedBreaks = '<div style="height:' + (Number(p.extraFeedLines) || 0) * 10 + 'px;"></div>';
+    const thermalClasses = [
+      'thermal-receipt',
+      p.fontSize === 'large' ? 'size-large' : '',
+      p.darkModePrint !== false ? 'dark-thermal' : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
 
     return `
-      <div class="thermal-receipt ${p.fontSize === 'large' ? 'size-large' : ''}">
+      <div class="${thermalClasses}">
         ${logoSvg}
         ${brandHtml}
         <div class="tr-banner">${esc(bannerText)}</div>
@@ -250,16 +260,25 @@
         <hr class="tr-hr">
         <div class="tr-total-row">
           <span>TOPLAM: ${totalQty} ÜRÜN</span>
-          ${p.showPrices ? `<span>${formatTL(totalPrice)}</span>` : ''}
+          ${p.showPrices ? `<span class="tr-item-price">${formatTL(totalPrice)}</span>` : ''}
         </div>
         ${p.footerNote ? `<div class="tr-footer">${esc(p.footerNote)}</div>` : ''}
         ${feedBreaks}
       </div>`;
   }
 
+  function getEffectivePrintWidthMm(p) {
+    const paper = Number(p.paperWidth) === 58 ? 58 : 80;
+    const raw = Number(p.printWidthMm);
+    if (Number.isFinite(raw) && raw >= 36 && raw <= paper) return raw;
+    return paper === 58 ? 44 : 64;
+  }
+
   function buildPrintableDocumentHtml(payload, cfg) {
     const p = cfg || getPrinterSettings();
     const widthMm = Number(p.paperWidth) === 58 ? 58 : 80;
+    const printMm = getEffectivePrintWidthMm(p);
+    const leftMm = Math.max(0, Math.min(12, Number(p.offsetLeftMm) || 0));
     const inner = buildOrderReceiptInnerHtml(payload, p);
     return `<!doctype html>
 <html lang="tr">
@@ -267,36 +286,50 @@
 <meta charset="utf-8">
 <style>
   @page { margin: 0; size: ${widthMm}mm auto; }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-font-smoothing: none !important; }
   html, body {
     margin: 0;
     padding: 0;
     width: ${widthMm}mm;
-    background: #fff;
-    color: #000;
-    font-family: 'Segoe UI', Arial, sans-serif;
+    background: #ffffff;
+    color: #000000;
+    font-family: Arial, Helvetica, sans-serif;
+    font-weight: 700;
   }
-  .thermal-receipt { padding: 3mm 3mm 4mm; font-size: ${widthMm === 58 ? '11.5px' : '13px'}; line-height: 1.32; color: #000; }
-  .thermal-receipt.size-large { font-size: ${widthMm === 58 ? '13.5px' : '15.5px'}; }
+  .print-area {
+    width: ${printMm}mm;
+    margin-left: ${leftMm}mm;
+    overflow: hidden;
+  }
+  .thermal-receipt {
+    padding: 1.5mm 1.5mm 3mm 1mm;
+    font-size: ${widthMm === 58 ? '11px' : '12.5px'};
+    line-height: 1.3;
+    color: #000000;
+    font-weight: 700;
+  }
+  .thermal-receipt.size-large { font-size: ${widthMm === 58 ? '13px' : '14.5px'}; }
+  .thermal-receipt.dark-thermal { -webkit-text-stroke: 0.25px #000000; }
   .tr-center { text-align: center; }
-  .tr-brand { font-size: 1.25em; font-weight: 800; letter-spacing: 0.16em; }
-  .tr-sub { font-size: 0.72em; letter-spacing: 0.14em; margin-top: 2px; }
-  .tr-banner { margin: 7px 0; padding: 4px 4px; text-align: center; font-weight: 800; font-size: 1.05em; letter-spacing: 0.06em; border-top: 2px solid #000; border-bottom: 2px solid #000; }
-  .tr-meta-hero { display: flex; align-items: center; justify-content: space-between; margin: 5px 0 3px; }
-  .tr-table { font-size: 1.45em; font-weight: 900; }
-  .tr-service { padding: 2px 6px; border: 1.5px solid #000; border-radius: 3px; font-size: 0.82em; font-weight: 800; text-transform: uppercase; }
-  .tr-meta-sub { display: flex; justify-content: space-between; font-size: 0.82em; margin-bottom: 5px; }
-  .tr-table-note { margin: 5px 0; padding: 4px 6px; border: 1.5px dashed #000; font-weight: 700; font-size: 0.9em; }
-  .tr-hr { border: 0; border-top: 1.5px dashed #000; margin: 6px 0; }
+  .tr-brand { font-size: 1.25em; font-weight: 900; letter-spacing: 0.14em; color: #000; }
+  .tr-sub { font-size: 0.74em; font-weight: 700; letter-spacing: 0.1em; margin-top: 2px; color: #000; }
+  .tr-banner { margin: 6px 0; padding: 4px 2px; text-align: center; font-weight: 900; font-size: 1.04em; letter-spacing: 0.05em; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+  .tr-meta-hero { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin: 5px 0 3px; }
+  .tr-table { font-size: 1.4em; font-weight: 900; white-space: nowrap; }
+  .tr-service { padding: 2px 5px; border: 2px solid #000; border-radius: 3px; font-size: 0.8em; font-weight: 900; text-transform: uppercase; white-space: nowrap; flex-shrink: 0; }
+  .tr-meta-sub { display: flex; justify-content: space-between; gap: 4px; font-size: 0.86em; font-weight: 700; margin-bottom: 5px; color: #000; }
+  .tr-table-note { margin: 5px 0; padding: 4px 5px; border: 2px dashed #000; font-weight: 800; font-size: 0.9em; }
+  .tr-hr { border: 0; border-top: 2px dashed #000; margin: 6px 0; }
   .tr-item { padding: 3px 0; }
-  .tr-item-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 1.06em; }
+  .tr-item-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-weight: 800; font-size: 1.04em; }
+  .tr-item-price { white-space: nowrap; flex-shrink: 0; font-weight: 900; }
   .tr-qty { font-weight: 900; margin-right: 3px; }
-  .tr-item-note { margin-top: 2px; padding-left: 12px; font-size: 0.9em; font-weight: 700; }
-  .tr-total-row { display: flex; justify-content: space-between; font-weight: 800; font-size: 1.02em; }
-  .tr-footer { margin-top: 7px; text-align: center; font-size: 0.84em; }
+  .tr-item-note { margin-top: 2px; padding-left: 10px; font-size: 0.92em; font-weight: 800; }
+  .tr-total-row { display: flex; justify-content: space-between; gap: 6px; font-weight: 900; font-size: 1.04em; }
+  .tr-footer { margin-top: 7px; text-align: center; font-size: 0.86em; font-weight: 700; color: #000; }
 </style>
 </head>
-<body>${inner}</body>
+<body><div class="print-area">${inner}</div></body>
 </html>`;
   }
 
@@ -322,6 +355,8 @@
       deviceName: p.printerName || '',
       html,
       paperWidthMm: p.paperWidth,
+      printWidthMm: getEffectivePrintWidthMm(p),
+      offsetLeftMm: Math.max(0, Number(p.offsetLeftMm) || 0),
       copies: options.copies || p.copies || 1,
       silent: options.silent !== false
     });
@@ -2034,6 +2069,41 @@
 
               <div class="setting-toggle-row">
                 <div class="setting-toggle-info">
+                  <strong>Baskı Alanı Genişliği (Sağ Kenar Ayarı)</strong>
+                  <span>Sağ taraf kesiliyorsa azaltın (80 mm rulo için ideal: 62–68 mm, 58 mm için: 42–46 mm).</span>
+                </div>
+                <div class="mm-stepper">
+                  <button type="button" class="qty-btn" data-pmm-delta="printWidthMm" data-delta="-2">−</button>
+                  <span class="mm-stepper-val">${getEffectivePrintWidthMm(p)} mm</span>
+                  <button type="button" class="qty-btn" data-pmm-delta="printWidthMm" data-delta="2">+</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Sol Kaydırma (Hizalama)</strong>
+                  <span>Yazı sola çok yakınsa artırın, sağa kayıyorsa 0 mm yapın.</span>
+                </div>
+                <div class="mm-stepper">
+                  <button type="button" class="qty-btn" data-pmm-delta="offsetLeftMm" data-delta="-1">−</button>
+                  <span class="mm-stepper-val">${Math.max(0, Number(p.offsetLeftMm) || 0)} mm</span>
+                  <button type="button" class="qty-btn" data-pmm-delta="offsetLeftMm" data-delta="1">+</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
+                  <strong>Koyu Termal Baskı (Silikliği Önle)</strong>
+                  <span>Termal kafanın yazıları tam siyah ve kalın basması için yüksek kontrast uygular.</span>
+                </div>
+                <div class="seg-switch">
+                  <button type="button" class="seg-switch-btn ${p.darkModePrint !== false ? 'active' : ''}" data-pbool="darkModePrint" data-val="true">Koyu Siyah</button>
+                  <button type="button" class="seg-switch-btn ${p.darkModePrint === false ? 'active' : ''}" data-pbool="darkModePrint" data-val="false">Normal</button>
+                </div>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-info">
                   <strong>Kopya Sayısı</strong>
                   <span>Her sipariş yazdırıldığında kaç adet fiş çıkacağı.</span>
                 </div>
@@ -2130,7 +2200,7 @@
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <div class="settings-card-head">
               <h3>Canlı Fiş Önizleme</h3>
-              <small>${p.paperWidth} mm termal kağıt görünümü</small>
+              <small>${p.paperWidth} mm kağıt &bull; ${getEffectivePrintWidthMm(p)} mm baskı alanı</small>
             </div>
             <div class="seg-switch">
               <button type="button" class="seg-switch-btn ${!previewAsExtra ? 'active' : ''}" data-preview-type="normal">İlk</button>
@@ -2139,7 +2209,7 @@
           </div>
 
           <div class="receipt-preview-stage">
-            <div class="receipt-paper-frame ${Number(p.paperWidth) === 58 ? 'w58' : 'w80'}" id="liveReceiptPreview">
+            <div class="receipt-paper-frame" style="width:${Math.round(getEffectivePrintWidthMm(p) * 3.78)}px;" id="liveReceiptPreview">
               ${buildOrderReceiptInnerHtml(samplePayload, p)}
             </div>
           </div>
@@ -3246,7 +3316,32 @@
 
       const pNumBtn = e.target.closest('[data-pnum]');
       if (pNumBtn) {
-        updatePrinterSetting({ [pNumBtn.dataset.pnum]: Number(pNumBtn.dataset.val) });
+        const key = pNumBtn.dataset.pnum;
+        const val = Number(pNumBtn.dataset.val);
+        if (key === 'paperWidth') {
+          updatePrinterSetting({ paperWidth: val, printWidthMm: val === 58 ? 44 : 64 });
+        } else {
+          updatePrinterSetting({ [key]: val });
+        }
+        renderSettingsStage();
+        return;
+      }
+
+      const pMmBtn = e.target.closest('[data-pmm-delta]');
+      if (pMmBtn) {
+        const key = pMmBtn.dataset.pmmDelta;
+        const delta = Number(pMmBtn.dataset.delta);
+        const curP = getPrinterSettings();
+        const paper = Number(curP.paperWidth) === 58 ? 58 : 80;
+        if (key === 'printWidthMm') {
+          const cur = getEffectivePrintWidthMm(curP);
+          const next = Math.max(paper === 58 ? 36 : 52, Math.min(paper - 2, cur + delta));
+          updatePrinterSetting({ printWidthMm: next });
+        } else if (key === 'offsetLeftMm') {
+          const cur = Math.max(0, Number(curP.offsetLeftMm) || 0);
+          const next = Math.max(0, Math.min(12, cur + delta));
+          updatePrinterSetting({ offsetLeftMm: next });
+        }
         renderSettingsStage();
         return;
       }
